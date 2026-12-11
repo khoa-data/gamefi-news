@@ -43,7 +43,14 @@
     "Google News": {
       "filter": true,
       "feeds": [
-        "https://news.google.com/rss/search?q=GameFi+OR+%22web3+gaming%22+OR+%22web3+game%22+OR+%22blockchain+game%22+OR+%22crypto+game%22+when:3d&hl=en-US&gl=US&ceid=US:en"
+        "https://news.google.com/rss/search?q=GameFi+OR+%22web3+gaming%22+OR+%22web3+game%22+OR+%22blockchain+game%22+OR+%22crypto+game%22+when:3d&hl=en-US&gl=US&ceid=US:en",
+        "https://news.google.com/rss/search?q=%22Axie+Infinity%22+OR+%22Ronin+Network%22+OR+%22Immutable+zkEVM%22+OR+%22Pixels+game%22+OR+%22Off+The+Grid%22+OR+%22MapleStory+Universe%22+OR+%22gaming+token%22+when:3d&hl=en-US&gl=US&ceid=US:en"
+      ]
+    },
+    "Báo game lớn (có yếu tố web3)": {
+      "filter": "web3",
+      "feeds": [
+        "https://gamesbeat.com/feed/"
       ]
     },
     "Tin crypto có nhắc tới game": {
@@ -69,5 +76,28 @@
     "price prediction",
     "blog posts to learn",
     "stories to learn"
+  ],
+  "web3_keywords": [
+    "web3",
+    "blockchain",
+    "crypto",
+    "nft",
+    "nfts",
+    "token",
+    "tokens",
+    "gamefi",
+    "play-to-earn",
+    "play to earn",
+    "onchain",
+    "on-chain",
+    "ronin",
+    "immutable",
+    "polygon",
+    "solana",
+    "ethereum",
+    "airdrop",
+    "metaverse",
+    "digital ownership",
+    "wallet"
   ]
 }

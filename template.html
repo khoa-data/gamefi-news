@@ -45,6 +45,11 @@
   .hot.high { color:#ea580c; }
   .card.posted:hover { opacity:.85; }
   .count.ok { color:var(--ok); } .count.bad { color:var(--bad); font-weight:600; }
+  .thread { margin-top:10px; border-top:1px dashed var(--line); padding-top:8px; }
+  .thread summary { cursor:pointer; font-weight:600; font-size:14px; color:var(--accent); }
+  .thread .tw { margin-top:8px; }
+  .thread .tw b { font-size:12px; color:var(--muted); }
+  .thread textarea { min-height:90px; }
   .nopost { font-size:13px; color:var(--muted); font-style:italic; }
   .empty { text-align:center; color:var(--muted); padding:40px 0; }
   footer { color:var(--muted); font-size:12px; padding:0 16px 24px; max-width:1150px; margin:0 auto; }
@@ -120,6 +125,25 @@
     nav.append(sb);
   }
 
+  function threadBox(it) {
+    // Bản thread cho tin hot: đăng tweet 1 trước, rồi trả lời chính nó bằng tweet 2, 3.
+    const box = el("details", { className: "thread" }, [el("summary", { textContent: "🧵 Bản thread " + it.thread.length + " tweet (tin hot, dễ kéo tương tác)" })]);
+    it.thread.forEach((t, i) => {
+      let h = 0; for (const ch of t) h = (h * 31 + ch.codePointAt(0)) | 0;
+      const key = "edit:" + it.link + ":t" + i + ":" + h;
+      const ta = el("textarea", { value: store.get(key) ?? t });
+      const cnt = el("span", { className: "count" });
+      const upd = () => { const n = xlen(ta.value); cnt.textContent = n + "/280"; cnt.className = "count " + (n > 280 ? "bad" : "ok"); };
+      ta.oninput = () => { store.set(key, ta.value); upd(); }; upd();
+      const btns = [el("button", { type: "button", textContent: "Sao chép", onclick: () => copy(ta.value) })];
+      if (i === 0) btns.unshift(el("button", { type: "button", className: "primary", textContent: "Đăng tweet 1 lên X",
+        onclick: () => window.open("https://x.com/intent/tweet?text=" + encodeURIComponent(ta.value), "_blank", "noopener") }));
+      btns.push(cnt);
+      box.append(el("div", { className: "tw" }, [el("b", { textContent: "Tweet " + (i + 1) + (i ? " (trả lời tweet trước)" : "") }), ta, el("div", { className: "row" }, btns)]));
+    });
+    return box;
+  }
+
   function card(it) {
     const pkey = "posted:" + it.link;
     const c = el("article", { className: "card" + (store.get(pkey) ? " posted" : "") });
@@ -127,7 +151,7 @@
     const body = el("div", { className: "body" }, [
       el("div", { className: "meta" }, [el("span", { className: "tag", textContent: it.category }), el("span", { textContent: "· " + it.source }), el("span", { textContent: "· " + ago(it.ts) }),
         ...(it.score ? [el("span", { className: "hot" + (it.score >= 7 ? " high" : ""), textContent: "🔥 " + it.score + "/10", title: "Độ hot do AI chấm" })] : [])]),
-      el("h2", {}, [el("a", { href: it.link, target: "_blank", rel: "noopener noreferrer", textContent: it.title })]),
+      el("h2", {}, [el("a", { href: it.orig || it.link, target: "_blank", rel: "noopener noreferrer", textContent: it.title })]),
     ]);
     if (it.summary) body.append(el("p", { className: "sum", textContent: it.summary }));
     if (it.post) {
@@ -148,6 +172,7 @@
       if (it.image) row.append(el("a", { className: "btn", href: it.image, target: "_blank", rel: "noopener noreferrer", textContent: "Mở ảnh" }));
       row.append(cnt);
       body.append(ta, row);
+      if (it.thread && it.thread.length) body.append(threadBox(it));
     } else {
       body.append(el("div", { className: "nopost", textContent: "AI chưa viết bài cho tin này (sẽ viết ở lần cập nhật sau)." }));
       if (it.image) body.append(el("div", { className: "row" }, [el("a", { className: "btn", href: it.image, target: "_blank", rel: "noopener noreferrer", textContent: "Mở ảnh" })]));
