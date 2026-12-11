@@ -12,11 +12,24 @@
     "axie",
     "ronin",
     "immutable",
-    "the sandbox",
     "illuvium",
     "pixels",
     "off the grid",
-    "nft game"
+    "nft game",
+    "web3 gaming",
+    "blockchain game",
+    "blockchain gaming",
+    "play-and-earn",
+    "telegram game",
+    "tap-to-earn",
+    "gamer",
+    "gamers",
+    "games",
+    "esport",
+    "yuga",
+    "ubisoft",
+    "epic games",
+    "the sandbox"
   ],
   "categories": {
     "GameFi / Web3 game": {
@@ -33,7 +46,13 @@
         "https://decrypt.co/feed",
         "https://cointelegraph.com/rss",
         "https://vn.beincrypto.com/feed/",
-        "https://blogtienao.com/feed/"
+        "https://blogtienao.com/feed/",
+        "https://beincrypto.com/feed/",
+        "https://cryptoslate.com/feed/",
+        "https://nftevening.com/feed/",
+        "https://cryptonews.com/news/feed/",
+        "https://cryptopotato.com/feed/",
+        "https://coingape.com/feed/"
       ]
     }
   }
