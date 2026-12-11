@@ -41,6 +41,8 @@
   .row button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
   .count { font-size:12px; margin-left:auto; }
   .card.posted { opacity:.5; }
+  .hot { margin-left:auto; font-weight:600; color:var(--muted); }
+  .hot.high { color:#ea580c; }
   .card.posted:hover { opacity:.85; }
   .count.ok { color:var(--ok); } .count.bad { color:var(--bad); font-weight:600; }
   .nopost { font-size:13px; color:var(--muted); font-style:italic; }
@@ -78,6 +80,7 @@
   let cat = new URLSearchParams(location.search).get("c") || "Tất cả";
   let onlyPost = false;
   let hidePosted = false;
+  let sortHot = new URLSearchParams(location.search).get("sort") === "hot";
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, kids = []) => { const n = Object.assign(document.createElement(tag), props); kids.forEach(k => n.append(k)); return n; };
   const store = { get: k => { try { return localStorage.getItem(k); } catch (_) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} } };
@@ -111,6 +114,10 @@
     nav.append(el("label", {}, [cb, "Chỉ tin đã có bài"]));
     const cb2 = el("input", { type: "checkbox", checked: hidePosted, onchange: (e) => { hidePosted = e.target.checked; list(); } });
     nav.append(el("label", {}, [cb2, "Ẩn tin đã đăng"]));
+    const sb = el("button", { type: "button", textContent: sortHot ? "🔥 Hot nhất" : "🕒 Mới nhất", title: "Đổi cách sắp xếp",
+      onclick: () => { sortHot = !sortHot; tabs(); list(); } });
+    sb.setAttribute("aria-pressed", String(sortHot));
+    nav.append(sb);
   }
 
   function card(it) {
@@ -118,7 +125,8 @@
     const c = el("article", { className: "card" + (store.get(pkey) ? " posted" : "") });
     if (it.image) { const img = el("img", { src: it.image, alt: "", loading: "lazy", referrerPolicy: "no-referrer" }); img.onerror = () => img.remove(); c.append(img); }
     const body = el("div", { className: "body" }, [
-      el("div", { className: "meta" }, [el("span", { className: "tag", textContent: it.category }), el("span", { textContent: "· " + it.source }), el("span", { textContent: "· " + ago(it.ts) })]),
+      el("div", { className: "meta" }, [el("span", { className: "tag", textContent: it.category }), el("span", { textContent: "· " + it.source }), el("span", { textContent: "· " + ago(it.ts) }),
+        ...(it.score ? [el("span", { className: "hot" + (it.score >= 7 ? " high" : ""), textContent: "🔥 " + it.score + "/10", title: "Độ hot do AI chấm" })] : [])]),
       el("h2", {}, [el("a", { href: it.link, target: "_blank", rel: "noopener noreferrer", textContent: it.title })]),
     ]);
     if (it.summary) body.append(el("p", { className: "sum", textContent: it.summary }));
@@ -151,6 +159,7 @@
   function list() {
     const q = norm($("q").value.trim());
     const items = data.items.filter(it => (cat === "Tất cả" || it.category === cat) && (!onlyPost || it.post) && (!hidePosted || !store.get("posted:" + it.link)) && (!q || norm(it.title + " " + it.summary + " " + it.post).includes(q)));
+    if (sortHot) items.sort((a, b) => (b.score || 0) - (a.score || 0) || b.ts - a.ts);
     const frag = document.createDocumentFragment();
     items.forEach(it => frag.append(card(it)));
     $("list").replaceChildren(frag);

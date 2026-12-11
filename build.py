@@ -35,7 +35,8 @@ OUT_DIR = ROOT / "site"
 TZ = ZoneInfo(os.getenv("TIMEZONE", "Asia/Ho_Chi_Minh"))
 MAX_AGE_DAYS = float(os.getenv("MAX_AGE_DAYS", "7"))      # tin GameFi ra chậm nên giữ 7 ngày
 MAX_ITEMS = int(os.getenv("MAX_ITEMS", "80"))             # tối đa số tin hiển thị
-WRITE_MAX = int(os.getenv("WRITE_MAX", "10"))
+WRITE_MAX = int(os.getenv("WRITE_MAX", "10"))             # số tin mỗi lần gọi AI
+MAX_BATCHES = int(os.getenv("MAX_BATCHES", "4"))          # tối đa số lần gọi AI mỗi lần chạy
 IMG_MAX = int(os.getenv("IMG_MAX", "40"))                 # tối đa số bài tải trang để lấy ảnh nét mỗi lần             # tối đa số bài AI viết mỗi lần chạy
 SITE_TITLE = os.getenv("SITE_TITLE", "GameFi News")
 PREV_URL = os.getenv("PREV_URL", "")
@@ -46,10 +47,12 @@ GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
 AI_STATUS = {"ok": None, "model": "", "error": ""}
 POST_STYLE = os.getenv("POST_STYLE", (
     "An English post for X (Twitter). Natural, engaging but neutral tone; no hype, no financial or "
-    "investment advice. First sentence states the key news. Keep game, token and project names as is. "
+    "investment advice. First sentence states the key news. Second sentence gives a short, insightful "
+    "'why it matters' angle for GameFi players/investors (one sentence, based only on the item, no speculation "
+    "presented as fact). Keep game, token and project names as is. "
     "Add 1-3 relevant hashtags (e.g. #GameFi #Web3Gaming). Then credit the source as 'Source: <outlet>'. "
     "End with one short call to action asking readers to follow for more GameFi / Web3 gaming news "
-    "(vary the wording, e.g. 'Follow me for more GameFi updates 🎮'). No links. Max 270 characters in total. "
+    "(vary the wording, e.g. 'Follow me for more GameFi updates 🎮'). No links. Max 275 characters in total. Use line breaks between the news, the source line and the call to action. "
     "If the news is in Vietnamese, translate it to English."
 ))
 # Đổi POST_STYLE thì các bài cũ sẽ được viết lại theo kiểu mới.
@@ -248,12 +251,15 @@ def add_hd_images(items: list[dict], prev: dict[str, dict]) -> None:
     print(f"Ảnh nét: đã xử lý {len(todo)} tin mới")
 
 
-def gemini_write(batch: list[dict]) -> dict[int, str]:
-    """Gọi Gemini 1 lần cho cả lô tin. Trả về {id: bài viết}."""
+def gemini_write(batch: list[dict]) -> dict[int, tuple[str, int]]:
+    """Gọi Gemini 1 lần cho cả lô tin. Trả về {id: (bài viết, điểm hot 1-10)}."""
     news = "\n\n".join(f"[{i}] Title: {it['title']}\nSummary: {it['summary']}\nSource: {it['source']}" for i, it in enumerate(batch))
     prompt = (
         f"You are an editor covering GameFi / Web3 gaming / crypto games. For EACH news item below, write one post.\n"
-        f"Requirements: {POST_STYLE}\nUse only facts from the item; do not invent numbers.\n\n{news}"
+        f"Requirements: {POST_STYLE}\nUse only facts from the item; do not invent numbers.\n"
+        f"Also give each item a 'score' from 1 to 10: how interesting it is for a GameFi / Web3 gaming audience on X "
+        f"(10 = major news: big launches, large funding, token listings/airdrops, major partnerships, hacks, shutdowns of "
+        f"known games; 1 = off-topic, generic market/price news or promotional fluff).\n\n{news}"
     )
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -262,7 +268,7 @@ def gemini_write(batch: list[dict]) -> dict[int, str]:
             "responseMimeType": "application/json",
             "responseSchema": {
                 "type": "ARRAY",
-                "items": {"type": "OBJECT", "properties": {"id": {"type": "INTEGER"}, "post": {"type": "STRING"}}, "required": ["id", "post"]},
+                "items": {"type": "OBJECT", "properties": {"id": {"type": "INTEGER"}, "score": {"type": "INTEGER"}, "post": {"type": "STRING"}}, "required": ["id", "score", "post"]},
             },
         },
     }
@@ -291,7 +297,8 @@ def gemini_write(batch: list[dict]) -> dict[int, str]:
                         return None, True  # key sai: thử model khác cũng vô ích
                     continue
                 text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                out = {int(x["id"]): x["post"].strip() for x in json.loads(text) if str(x.get("post", "")).strip()}
+                out = {int(x["id"]): (x["post"].strip(), max(1, min(10, int(x.get("score") or 5))))
+                       for x in json.loads(text) if str(x.get("post", "")).strip()}
                 AI_STATUS.update(ok=True, model=model, error="")
                 print(f"Gemini ({model}) viết {len(out)}/{len(batch)} bài")
                 return out, False
@@ -323,18 +330,25 @@ def gemini_write(batch: list[dict]) -> dict[int, str]:
 def add_posts(items: list[dict], prev: dict[str, dict]) -> None:
     for it in items:
         old = prev.get(it["link"], {})
-        it["post"] = old.get("post", "") if old.get("style") == STYLE_ID else ""
+        same = old.get("style") == STYLE_ID
+        it["post"] = old.get("post", "") if same else ""
+        it["score"] = old.get("score", 0) if same else 0
         it["style"] = STYLE_ID
-    todo = [it for it in items if not it["post"]][:WRITE_MAX]
-    if not todo:
+    todo_all = [it for it in items if not it["post"]][:WRITE_MAX * MAX_BATCHES]
+    if not todo_all:
         return
     if not GEMINI_API_KEY:
         AI_STATUS.update(ok=False, error="Chưa có secret GEMINI_API_KEY")
         print("Chưa có GEMINI_API_KEY: chỉ hiện tin, không viết bài.")
         return
-    for i, post in gemini_write(todo).items():
-        if 0 <= i < len(todo):
-            todo[i]["post"] = post
+    for start in range(0, len(todo_all), WRITE_MAX):  # mỗi lô WRITE_MAX tin, tối đa MAX_BATCHES lô/lần chạy
+        todo = todo_all[start:start + WRITE_MAX]
+        result = gemini_write(todo)
+        if not result:
+            break
+        for i, (post, score) in result.items():
+            if 0 <= i < len(todo):
+                todo[i]["post"], todo[i]["score"] = post, score
 
 
 # ---------------------------------------------------------------- xuất trang
