@@ -66,7 +66,7 @@
 </main>
 <footer>
   Tin lấy tự động từ RSS, bài viết do AI soạn: hãy đọc lại và kiểm tra với bài gốc trước khi đăng. Bạn có thể sửa bài ngay trong ô (chỉ lưu trên máy bạn). Trang tự làm mới mỗi 10 phút.
-  <details id="errbox" hidden><summary>Nguồn tin bị lỗi lần cập nhật này</summary><ul id="errs"></ul></details>
+  <details id="errbox" hidden><summary>Lỗi ở lần cập nhật này (nguồn tin / AI)</summary><ul id="errs"></ul></details>
 </footer>
 <div id="toast" role="status"></div>
 <script id="data" type="application/json">__DATA__</script>
@@ -144,8 +144,10 @@
     $("empty").hidden = items.length > 0;
     const written = data.items.filter(it => it.post).length;
     $("updated").textContent = "Cập nhật " + data.updated_text + " · " + data.items.length + " tin · " + written + " bài AI";
-    $("errbox").hidden = !(data.errors && data.errors.length);
-    $("errs").replaceChildren(...(data.errors || []).map(e => el("li", { textContent: e.feed + ": " + e.error })));
+    const errs = (data.errors || []).map(e => e.feed + ": " + e.error);
+    if (data.ai && data.ai.ok === false) errs.unshift("AI (Gemini): " + data.ai.error);
+    $("errbox").hidden = errs.length === 0;
+    $("errs").replaceChildren(...errs.map(t => el("li", { textContent: t })));
   }
 
   async function refresh() {

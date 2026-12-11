@@ -39,7 +39,10 @@ WRITE_MAX = int(os.getenv("WRITE_MAX", "10"))             # tối đa số bài 
 SITE_TITLE = os.getenv("SITE_TITLE", "GameFi News")
 PREV_URL = os.getenv("PREV_URL", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODELS = [m.strip() for m in os.getenv("GEMINI_MODEL", "gemini-flash-latest,gemini-2.5-flash,gemini-2.5-flash-lite").split(",") if m.strip()]
+# Thử lần lượt; nếu tất cả lỗi, tự hỏi Google danh sách model "flash" còn dùng được rồi thử tiếp.
+GEMINI_MODELS = [m.strip() for m in os.getenv("GEMINI_MODEL", "gemini-flash-latest,gemini-flash-lite-latest,gemini-3.5-flash,gemini-3.5-flash-lite").split(",") if m.strip()]
+GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
+AI_STATUS = {"ok": None, "model": "", "error": ""}
 POST_STYLE = os.getenv("POST_STYLE", (
     "Bài đăng X (Twitter) tiếng Việt, giọng tự nhiên, hấp dẫn nhưng trung lập, không thổi phồng, "
     "không khuyên mua bán hay đầu tư. Câu đầu là điểm chính của tin. Giữ nguyên tên game, token, "
@@ -188,25 +191,57 @@ def gemini_write(batch: list[dict]) -> dict[int, str]:
             },
         },
     }
-    last_err = None
-    for model in GEMINI_MODELS:
-        try:
-            r = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-                headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
-                json=body, timeout=120,
-            )
-            if r.status_code in (404, 429, 500, 503):
-                last_err = f"{model}: HTTP {r.status_code} {r.text[:200]}"
+    errors = []
+    tried = set()
+
+    def try_models(models):
+        for model in models:
+            if model in tried:
                 continue
-            r.raise_for_status()
-            text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            out = {int(x["id"]): x["post"].strip() for x in json.loads(text) if str(x.get("post", "")).strip()}
-            print(f"Gemini ({model}) viết {len(out)}/{len(batch)} bài")
-            return out
+            tried.add(model)
+            try:
+                r = requests.post(
+                    f"{GEMINI_API}/models/{model}:generateContent",
+                    headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
+                    json=body, timeout=120,
+                )
+                if r.status_code != 200:
+                    msg = r.text
+                    try:
+                        msg = r.json()["error"]["message"]
+                    except Exception:  # noqa: BLE001
+                        pass
+                    errors.append(f"{model}: HTTP {r.status_code} {msg[:160]}")
+                    if r.status_code in (400, 401, 403) and "API key" in msg:
+                        return None, True  # key sai: thử model khác cũng vô ích
+                    continue
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                out = {int(x["id"]): x["post"].strip() for x in json.loads(text) if str(x.get("post", "")).strip()}
+                AI_STATUS.update(ok=True, model=model, error="")
+                print(f"Gemini ({model}) viết {len(out)}/{len(batch)} bài")
+                return out, False
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{model}: {exc}"[:200])
+        return None, False
+
+    out, fatal = try_models(GEMINI_MODELS)
+    if out is None and not fatal:
+        # Tự tìm model flash còn hoạt động (Google hay đổi/khóa tên model cũ).
+        try:
+            r = requests.get(f"{GEMINI_API}/models", headers={"x-goog-api-key": GEMINI_API_KEY}, params={"pageSize": 200}, timeout=30)
+            names = [m["name"].split("/", 1)[1] for m in r.json().get("models", [])
+                     if "generateContent" in m.get("supportedGenerationMethods", []) and "flash" in m["name"]
+                     and not any(t in m["name"] for t in ("image", "tts", "audio", "live", "embedding"))]
+            names.sort(key=lambda n: ("lite" in n, "preview" in n or "exp" in n, n), reverse=False)
+            print("Model flash khả dụng:", ", ".join(names[:10]))
+            out, _ = try_models(names[:6])
         except Exception as exc:  # noqa: BLE001
-            last_err = f"{model}: {exc}"
-    print(f"[WARN] Gemini lỗi, bỏ qua lần này: {last_err}", file=sys.stderr)
+            errors.append(f"list models: {exc}"[:200])
+    if out is not None:
+        return out
+    AI_STATUS.update(ok=False, error=" | ".join(errors)[-600:])
+    for e in errors:
+        print(f"[WARN] Gemini {e}", file=sys.stderr)
     return {}
 
 
@@ -218,6 +253,7 @@ def add_posts(items: list[dict]) -> None:
     if not todo:
         return
     if not GEMINI_API_KEY:
+        AI_STATUS.update(ok=False, error="Chưa có secret GEMINI_API_KEY")
         print("Chưa có GEMINI_API_KEY: chỉ hiện tin, không viết bài.")
         return
     for i, post in gemini_write(todo).items():
@@ -245,6 +281,7 @@ def main() -> int:
         "updated_text": datetime.now(TZ).strftime("%H:%M %d/%m/%Y"),
         "items": items,
         "errors": errors,
+        "ai": AI_STATUS,
     }
     OUT_DIR.mkdir(exist_ok=True)
     (OUT_DIR / "news.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
