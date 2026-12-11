@@ -41,6 +41,7 @@ GN_MAX = int(os.getenv("GN_MAX", "15"))      # tối đa số tin Google News t�
 THREAD_MIN = int(os.getenv("THREAD_MIN", "7"))  # tin từ điểm này trở lên có thêm bản thread
 THREAD_MAX = int(os.getenv("THREAD_MAX", "8"))  # tối đa số thread viết mới mỗi lần
 PREV_MODEL = ""
+WARNINGS: list[str] = []  # ghi vào news.json để xem lỗi mà không cần mở log Actions
 IMG_MAX = int(os.getenv("IMG_MAX", "40"))                 # tối đa số bài tải trang để lấy ảnh nét mỗi lần             # tối đa số bài AI viết mỗi lần chạy
 SITE_TITLE = os.getenv("SITE_TITLE", "GameFi News")
 PREV_URL = os.getenv("PREV_URL", "")
@@ -134,6 +135,18 @@ def fetch_feed(url: str):
         return url, [], str(exc)
 
 
+_STORY_STOP = set("""
+after ahead amid announces another being could crypto cryptocurrency cryptocurrencies from have into just
+market markets million billion more news over price prices report reports says said than that their them
+this today token tokens users what when where which while will with within would about against also
+year years week weeks first back down here week's update updates launch launches""".split())
+
+
+def story_words(title: str) -> set:
+    """Từ khóa 'riêng' của một tin (bỏ từ chung chung) để nhận ra 2 báo viết cùng 1 sự kiện."""
+    return {w for w in re.findall(r"[a-z0-9]{4,}", title.lower()) if w not in _STORY_STOP}
+
+
 def collect(config: dict):
     now = time.time()
     keywords = config.get("keywords", [])
@@ -176,15 +189,16 @@ def collect(config: dict):
             if (item_source or "").lower() in bad_sources:  # trang sàn/bảng giá, không phải tin
                 continue
             words = set(re.findall(r"[a-z0-9]{3,}", title.lower()))
-            # Gần trùng: 2 báo đưa cùng 1 tin với tiêu đề na ná nhau thì chỉ giữ tin đầu.
-            if words and any(len(words & w) / len(words | w) >= 0.6 for w in kept_words):
+            key = story_words(title)
+            # Gần trùng: 2 báo đưa cùng 1 tin (tiêu đề na ná, hoặc chung >= 3 từ khóa riêng như "zcash testnet quantum").
+            if words and any(len(words & w) / len(words | w) >= 0.6 or len(key & k) >= 3 for w, k in kept_words):
                 continue
             t = e.get("published_parsed") or e.get("updated_parsed")
             ts = calendar.timegm(t) if t else now
             if now - ts > MAX_AGE_DAYS * 86400:
                 continue
             seen_links.add(link)
-            kept_words.append(words)
+            kept_words.append((words, key))
             seen_titles.add(tkey)
             if skey:
                 seen_titles.add(skey)
@@ -220,7 +234,8 @@ def load_previous() -> dict[str, dict]:
         data = json.loads(local.read_text(encoding="utf-8"))
     global PREV_MODEL
     PREV_MODEL = ((data or {}).get("ai") or {}).get("model", "") or ""
-    return {it["link"]: it for it in (data or {}).get("items", []) if it.get("link")}
+    rows = (data or {}).get("items", []) + (data or {}).get("hidden", [])
+    return {it["link"]: it for it in rows if it.get("link")}
 
 
 # ---------------------------------------------------------------- ảnh nét
@@ -437,6 +452,7 @@ def gemini_shorten(posts: list[str]) -> list[str]:
                 out[i] = p
         return out
     except Exception as exc:  # noqa: BLE001
+        WARNINGS.append(f"rút gọn bài lỗi: {exc}"[:200])
         print(f"[WARN] rút gọn bài lỗi: {exc}"[:200], file=sys.stderr)
         return posts
 
@@ -503,7 +519,7 @@ def gemini_threads(batch: list[dict]) -> dict[int, list[str]]:
     }
     try:
         r = requests.post(f"{GEMINI_API}/models/{AI_STATUS['model']}:generateContent",
-                          headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"}, json=body, timeout=120)
+                          headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"}, json=body, timeout=180)
         r.raise_for_status()
         out = {}
         for x in json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"]):
@@ -513,7 +529,9 @@ def gemini_threads(batch: list[dict]) -> dict[int, list[str]]:
         print(f"Thread: viết {len(out)}/{len(batch)} tin hot")
         return out
     except Exception as exc:  # noqa: BLE001
-        print(f"[WARN] viết thread lỗi: {exc}"[:200], file=sys.stderr)
+        msg = f"viết thread lỗi: {exc}"[:200]
+        WARNINGS.append(msg)
+        print(f"[WARN] {msg}", file=sys.stderr)
         return {}
 
 
@@ -531,9 +549,11 @@ def add_threads(items: list[dict], prev: dict[str, dict]) -> None:
     todo = todo[:THREAD_MAX]
     if not todo or not GEMINI_API_KEY or not ai_model():
         return
-    for i, tweets in gemini_threads(todo).items():
-        if 0 <= i < len(todo):
-            todo[i]["thread"], todo[i]["thread_style"] = tweets, THREAD_ID
+    for start in range(0, len(todo), 4):  # lô nhỏ 4 tin: model "thinking" trả lời chậm, lô lớn dễ quá thời gian
+        chunk = todo[start:start + 4]
+        for i, tweets in gemini_threads(chunk).items():
+            if 0 <= i < len(chunk):
+                chunk[i]["thread"], chunk[i]["thread_style"] = tweets, THREAD_ID
 
 
 def add_posts(items: list[dict], prev: dict[str, dict]) -> None:
@@ -567,12 +587,24 @@ def render(data: dict) -> str:
     return template.replace("__TITLE__", html.escape(SITE_TITLE)).replace("__DATA__", payload)
 
 
+def drop_low_score(items: list[dict], config: dict):
+    """Chủ đề có "min_score" (vd. Dự án crypto) ẩn tin AI chấm thấp: tin lạc đề, tin giá, quảng cáo."""
+    keep, hidden = [], []
+    for it in items:
+        need = config["categories"].get(it["category"], {}).get("min_score", 0)
+        (hidden if it.get("post") and it.get("score", 0) < need else keep).append(it)
+    if hidden:
+        print(f"Ẩn {len(hidden)} tin điểm thấp")
+    return keep, hidden
+
+
 def main() -> int:
     config = json.loads((ROOT / "feeds.json").read_text(encoding="utf-8"))
     items, errors = collect(config)
     prev = load_previous()
     add_hd_images(items, prev)
     add_posts(items, prev)
+    items, hidden = drop_low_score(items, config)
     fit_lengths(items)
     add_threads(items, prev)
     for it in items:
@@ -584,6 +616,9 @@ def main() -> int:
         "updated_text": datetime.now(TZ).strftime("%H:%M %d/%m/%Y"),
         "items": items,
         "errors": errors,
+        "warnings": WARNINGS,
+        # tin bị ẩn vì điểm thấp: giữ điểm lại để lần sau không phải nhờ AI chấm lại
+        "hidden": [{k: it.get(k) for k in ("link", "title", "score", "style", "post")} for it in hidden],
         "ai": {**AI_STATUS, "model": AI_STATUS.get("model") or PREV_MODEL},
     }
     OUT_DIR.mkdir(exist_ok=True)

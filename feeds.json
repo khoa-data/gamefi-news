@@ -82,7 +82,8 @@
         "https://www.theblock.co/rss.xml",
         "https://news.google.com/rss/search?q=crypto+(airdrop+OR+mainnet+OR+%22raises%22+OR+%22token+launch%22+OR+exploit)+when:2d&hl=en-US&gl=US&ceid=US:en"
       ],
-      "max": 25
+      "max": 25,
+      "min_score": 4
     }
   },
   "exclude": [
@@ -111,7 +112,15 @@
     "will hit",
     "technical analysis",
     "whales buy",
-    "etf flows"
+    "etf flows",
+    "stock market",
+    "kospi",
+    "nikkei",
+    "price outlook",
+    "anniversary",
+    "will it rebound",
+    "stock fell",
+    "stock rises"
   ],
   "web3_keywords": [
     "web3",
