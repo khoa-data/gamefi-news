@@ -142,8 +142,17 @@ def collect(config: dict):
             link = _UTM_RE.sub("", safe_url(e.get("link", "")))
             title = clean_text(e.get("title", ""), 200)
             summary = clean_text(e.get("summary", ""))
+            src = (e.get("source") or {}).get("title") if isinstance(e.get("source"), dict) else None
+            if "news.google." in url:
+                # Google News: tiêu đề có đuôi " - Tên báo", tóm tắt chỉ là link nên bỏ.
+                if src and title.endswith(" - " + src):
+                    title = title[: -len(src) - 3]
+                summary = ""
+            item_source = src or source
             tkey = title.lower()
-            if not link or not title or link in seen_links or tkey in seen_titles:
+            slug = link.rstrip("/").rsplit("/", 1)[-1].split("?")[0]
+            skey = slug if len(slug) >= 15 and "-" in slug else None  # cùng bài đăng ở 2 phiên bản (vd. VN/EN)
+            if not link or not title or link in seen_links or tkey in seen_titles or (skey and skey in seen_titles):
                 continue
             if use_filter and not keyword_match(title + " " + summary, keywords):
                 continue
@@ -153,9 +162,11 @@ def collect(config: dict):
                 continue
             seen_links.add(link)
             seen_titles.add(tkey)
+            if skey:
+                seen_titles.add(skey)
             items.append({
                 "category": cat, "title": title, "link": link, "summary": summary,
-                "image": safe_url(find_image(e)), "source": source, "ts": int(min(ts, now)), "post": "",
+                "image": safe_url(find_image(e)), "source": item_source, "ts": int(min(ts, now)), "post": "",
             })
     items.sort(key=lambda x: x["ts"], reverse=True)
     return items[:MAX_ITEMS], errors
@@ -213,7 +224,9 @@ def add_hd_images(items: list[dict], prev: dict[str, dict]) -> None:
     todo = []
     for it in items:
         old = prev.get(it["link"], {})
-        if old.get("img_hd"):
+        if "news.google." in it["link"]:
+            it["img_hd"] = True  # link Google News không lấy được ảnh bài gốc
+        elif old.get("img_hd"):
             it["image"], it["img_hd"] = old.get("image", it["image"]), True
         else:
             todo.append(it)

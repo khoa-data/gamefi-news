@@ -40,12 +40,17 @@
         "https://blockchaingamer.biz/feed/"
       ]
     },
+    "Google News": {
+      "filter": false,
+      "feeds": [
+        "https://news.google.com/rss/search?q=GameFi+OR+%22web3+gaming%22+OR+%22web3+game%22+OR+%22blockchain+game%22+OR+%22crypto+game%22+when:3d&hl=en-US&gl=US&ceid=US:en"
+      ]
+    },
     "Tin crypto có nhắc tới game": {
       "filter": true,
       "feeds": [
         "https://decrypt.co/feed",
         "https://cointelegraph.com/rss",
-        "https://vn.beincrypto.com/feed/",
         "https://blogtienao.com/feed/",
         "https://beincrypto.com/feed/",
         "https://cryptoslate.com/feed/",
