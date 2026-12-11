@@ -37,6 +37,10 @@ MAX_AGE_DAYS = float(os.getenv("MAX_AGE_DAYS", "7"))      # tin GameFi ra chậm
 MAX_ITEMS = int(os.getenv("MAX_ITEMS", "80"))             # tối đa số tin hiển thị
 WRITE_MAX = int(os.getenv("WRITE_MAX", "10"))             # số tin mỗi lần gọi AI
 MAX_BATCHES = int(os.getenv("MAX_BATCHES", "4"))          # tối đa số lần gọi AI mỗi lần chạy
+GN_MAX = int(os.getenv("GN_MAX", "15"))      # tối đa số tin Google News tìm link gốc mỗi lần
+THREAD_MIN = int(os.getenv("THREAD_MIN", "7"))  # tin từ điểm này trở lên có thêm bản thread
+THREAD_MAX = int(os.getenv("THREAD_MAX", "8"))  # tối đa số thread viết mới mỗi lần
+PREV_MODEL = ""
 IMG_MAX = int(os.getenv("IMG_MAX", "40"))                 # tối đa số bài tải trang để lấy ảnh nét mỗi lần             # tối đa số bài AI viết mỗi lần chạy
 SITE_TITLE = os.getenv("SITE_TITLE", "GameFi News")
 PREV_URL = os.getenv("PREV_URL", "")
@@ -133,7 +137,9 @@ def fetch_feed(url: str):
 def collect(config: dict):
     now = time.time()
     keywords = config.get("keywords", [])
+    web3_words = config.get("web3_keywords", [])
     excludes = [x.lower() for x in config.get("exclude", [])]
+    bad_sources = {x.lower() for x in config.get("exclude_sources", [])}
     kept_words: list[set] = []
     jobs = [(cat, c.get("filter", False), url) for cat, c in config["categories"].items() for url in c["feeds"]]
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -161,9 +167,14 @@ def collect(config: dict):
             skey = slug if len(slug) >= 15 and "-" in slug else None  # cùng bài đăng ở 2 phiên bản (vd. VN/EN)
             if not link or not title or link in seen_links or tkey in seen_titles or (skey and skey in seen_titles):
                 continue
-            if use_filter and not keyword_match(title + " " + summary, keywords):
+            if use_filter == "web3":  # báo game thường: chỉ giữ tin có yếu tố blockchain/crypto
+                if not keyword_match(title + " " + summary, web3_words):
+                    continue
+            elif use_filter and not keyword_match(title + " " + summary, keywords):
                 continue
             if any(x in title.lower() for x in excludes):
+                continue
+            if (item_source or "").lower() in bad_sources:  # trang sàn/bảng giá, không phải tin
                 continue
             words = set(re.findall(r"[a-z0-9]{3,}", title.lower()))
             # Gần trùng: 2 báo đưa cùng 1 tin với tiêu đề na ná nhau thì chỉ giữ tin đầu.
@@ -200,6 +211,8 @@ def load_previous() -> dict[str, dict]:
     local = OUT_DIR / "news.json"
     if data is None and local.exists():
         data = json.loads(local.read_text(encoding="utf-8"))
+    global PREV_MODEL
+    PREV_MODEL = ((data or {}).get("ai") or {}).get("model", "") or ""
     return {it["link"]: it for it in (data or {}).get("items", []) if it.get("link")}
 
 
@@ -234,19 +247,57 @@ def page_image(url: str) -> str:
     return ""
 
 
+_GN_ID_RE = re.compile(r"news\.google\.[^/]+/(?:rss/)?articles/([A-Za-z0-9_-]+)")
+
+
+def resolve_google(link: str) -> str:
+    """Tìm link bài gốc từ link Google News (Google mã hóa link, phải hỏi lại Google). Lỗi thì trả về ""."""
+    m = _GN_ID_RE.search(link)
+    if not m:
+        return ""
+    gid = m.group(1)
+    try:
+        r = requests.get(f"https://news.google.com/rss/articles/{gid}", headers={"User-Agent": UA}, timeout=15)
+        sig = re.search(r'data-n-a-sg="([^"]+)"', r.text)
+        ts = re.search(r'data-n-a-ts="([^"]+)"', r.text)
+        if not (sig and ts):
+            return ""
+        inner = ('["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
+                 f'"X","X",1,[1,1,1],1,1,null,0,0,null,0],"{gid}",{ts.group(1)},"{sig.group(1)}"]')
+        r = requests.post("https://news.google.com/_/DotsSplashUi/data/batchexecute",
+                          headers={"User-Agent": UA, "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"},
+                          data={"f.req": json.dumps([[["Fbv4je", inner]]])}, timeout=15)
+        body = r.text.split("\n\n", 1)[1]
+        url = json.loads(json.loads(body)[0][2])[1]
+        return safe_url(url) if "news.google." not in url else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def add_hd_images(items: list[dict], prev: dict[str, dict]) -> None:
-    todo = []
+    todo, gn = [], []
     for it in items:
         old = prev.get(it["link"], {})
         if "news.google." in it["link"]:
-            it["img_hd"] = True  # link Google News không lấy được ảnh bài gốc
+            if old.get("img_hd"):
+                it["image"], it["orig"], it["img_hd"] = old.get("image", ""), old.get("orig", ""), True
+            else:
+                gn.append(it)
         elif old.get("img_hd"):
             it["image"], it["img_hd"] = old.get("image", it["image"]), True
         else:
             todo.append(it)
-    todo = todo[:IMG_MAX]
+    gn = gn[:GN_MAX]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for it, url in zip(gn, pool.map(lambda x: resolve_google(x["link"]), gn)):
+            it["img_hd"] = True
+            if url:
+                it["orig"] = url
+                todo.append(it)
+    print(f"Google News: tìm được link gốc {sum(1 for it in gn if it.get('orig'))}/{len(gn)} tin")
+    todo = todo[:IMG_MAX + GN_MAX]
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for it, img in zip(todo, pool.map(lambda x: page_image(x["link"]), todo)):
+        for it, img in zip(todo, pool.map(lambda x: page_image(x.get("orig") or x["link"]), todo)):
             if img:
                 it["image"] = img
             it["img_hd"] = True  # đã thử, lần sau không tải lại trang
@@ -333,9 +384,15 @@ X_LIMIT = 280
 SHORT_CTA = "Follow for more GameFi news 🎮"
 
 
+def ai_model() -> str:
+    if not AI_STATUS.get("model"):
+        AI_STATUS["model"] = PREV_MODEL or "gemini-flash-lite-latest"
+    return AI_STATUS["model"]
+
+
 def gemini_shorten(posts: list[str]) -> list[str]:
     """Nhờ Gemini rút gọn các bài quá 280 ký tự (1 lần gọi cho tất cả)."""
-    if not posts or not GEMINI_API_KEY or not AI_STATUS.get("model"):
+    if not posts or not GEMINI_API_KEY or not ai_model():
         return posts
     listing = "\n\n".join(f"[{i}]\n{p}" for i, p in enumerate(posts))
     body = {
@@ -403,6 +460,60 @@ def fit_lengths(items: list[dict]) -> None:
         it["post"] = trim_post(p)
 
 
+THREAD_STYLE = (
+    "A thread of exactly 3 English tweets for X about this GameFi / Web3 gaming news. "
+    "Tweet 1: a strong hook stating the key news (may start with an emoji such as 🚨 or 🎮), end with 🧵. "
+    "Tweet 2: the important details from the item (numbers, dates, names), and the 'why it matters' for players. "
+    "Tweet 3: one neutral open question to spark replies, then 'Source: <outlet>' and a short call to follow for more GameFi news. "
+    "Each tweet at most 250 characters. Neutral tone, no hype, no financial advice, no links. Use only facts from the item."
+)
+THREAD_ID = __import__("hashlib").sha1(THREAD_STYLE.encode()).hexdigest()[:10]
+
+
+def gemini_threads(batch: list[dict]) -> dict[int, list[str]]:
+    news = "\n\n".join(f"[{i}] Title: {it['title']}\nSummary: {it['summary']}\nSource: {it['source']}" for i, it in enumerate(batch))
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": f"For EACH news item below write: {THREAD_STYLE}\n\n{news}"}]}],
+        "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json",
+                             "responseSchema": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+                                 "id": {"type": "INTEGER"}, "tweets": {"type": "ARRAY", "items": {"type": "STRING"}}},
+                                 "required": ["id", "tweets"]}}},
+    }
+    try:
+        r = requests.post(f"{GEMINI_API}/models/{AI_STATUS['model']}:generateContent",
+                          headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"}, json=body, timeout=120)
+        r.raise_for_status()
+        out = {}
+        for x in json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"]):
+            tweets = [t.strip() for t in x.get("tweets", []) if str(t).strip()][:4]
+            if len(tweets) >= 2:
+                out[int(x["id"])] = [trim_post(t) for t in tweets]
+        print(f"Thread: viết {len(out)}/{len(batch)} tin hot")
+        return out
+    except Exception as exc:  # noqa: BLE001
+        print(f"[WARN] viết thread lỗi: {exc}"[:200], file=sys.stderr)
+        return {}
+
+
+def add_threads(items: list[dict], prev: dict[str, dict]) -> None:
+    """Tin hot (điểm >= THREAD_MIN) có thêm bản thread 3 tweet, dễ kéo tương tác hơn 1 tweet đơn."""
+    todo = []
+    for it in items:
+        old = prev.get(it["link"], {})
+        if it.get("score", 0) < THREAD_MIN:
+            continue
+        if old.get("thread") and old.get("thread_style") == THREAD_ID:
+            it["thread"], it["thread_style"] = old["thread"], THREAD_ID
+        else:
+            todo.append(it)
+    todo = todo[:THREAD_MAX]
+    if not todo or not GEMINI_API_KEY or not ai_model():
+        return
+    for i, tweets in gemini_threads(todo).items():
+        if 0 <= i < len(todo):
+            todo[i]["thread"], todo[i]["thread_style"] = tweets, THREAD_ID
+
+
 def add_posts(items: list[dict], prev: dict[str, dict]) -> None:
     for it in items:
         old = prev.get(it["link"], {})
@@ -441,6 +552,7 @@ def main() -> int:
     add_hd_images(items, prev)
     add_posts(items, prev)
     fit_lengths(items)
+    add_threads(items, prev)
     for it in items:
         it["post_len"] = x_length(it["post"]) if it["post"] else 0
     data = {
@@ -450,7 +562,7 @@ def main() -> int:
         "updated_text": datetime.now(TZ).strftime("%H:%M %d/%m/%Y"),
         "items": items,
         "errors": errors,
-        "ai": AI_STATUS,
+        "ai": {**AI_STATUS, "model": AI_STATUS.get("model") or PREV_MODEL},
     }
     OUT_DIR.mkdir(exist_ok=True)
     (OUT_DIR / "news.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")

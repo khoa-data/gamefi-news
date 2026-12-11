@@ -75,7 +75,13 @@
     "market cap",
     "price prediction",
     "blog posts to learn",
-    "stories to learn"
+    "stories to learn",
+    "convert ",
+    ") - $",
+    " to usd",
+    "price analysis",
+    "how to buy",
+    "exchange rate"
   ],
   "web3_keywords": [
     "web3",
@@ -99,5 +105,15 @@
     "metaverse",
     "digital ownership",
     "wallet"
+  ],
+  "exclude_sources": [
+    "Bybit",
+    "Bleap",
+    "CoinCodex",
+    "Binance",
+    "MEXC",
+    "KuCoin",
+    "CoinMarketCap",
+    "CoinGecko"
   ]
 }
