@@ -41,7 +41,7 @@
       ]
     },
     "Google News": {
-      "filter": false,
+      "filter": true,
       "feeds": [
         "https://news.google.com/rss/search?q=GameFi+OR+%22web3+gaming%22+OR+%22web3+game%22+OR+%22blockchain+game%22+OR+%22crypto+game%22+when:3d&hl=en-US&gl=US&ceid=US:en"
       ]
@@ -60,5 +60,14 @@
         "https://coingape.com/feed/"
       ]
     }
-  }
+  },
+  "exclude": [
+    "price today",
+    "price chart",
+    "live price",
+    "market cap",
+    "price prediction",
+    "blog posts to learn",
+    "stories to learn"
+  ]
 }

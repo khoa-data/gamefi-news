@@ -128,6 +128,8 @@ def fetch_feed(url: str):
 def collect(config: dict):
     now = time.time()
     keywords = config.get("keywords", [])
+    excludes = [x.lower() for x in config.get("exclude", [])]
+    kept_words: list[set] = []
     jobs = [(cat, c.get("filter", False), url) for cat, c in config["categories"].items() for url in c["feeds"]]
     with ThreadPoolExecutor(max_workers=8) as pool:
         results = {u: (e, err) for u, e, err in pool.map(fetch_feed, sorted({u for _, _, u in jobs}))}
@@ -156,11 +158,18 @@ def collect(config: dict):
                 continue
             if use_filter and not keyword_match(title + " " + summary, keywords):
                 continue
+            if any(x in title.lower() for x in excludes):
+                continue
+            words = set(re.findall(r"[a-z0-9]{3,}", title.lower()))
+            # Gần trùng: 2 báo đưa cùng 1 tin với tiêu đề na ná nhau thì chỉ giữ tin đầu.
+            if words and any(len(words & w) / len(words | w) >= 0.6 for w in kept_words):
+                continue
             t = e.get("published_parsed") or e.get("updated_parsed")
             ts = calendar.timegm(t) if t else now
             if now - ts > MAX_AGE_DAYS * 86400:
                 continue
             seen_links.add(link)
+            kept_words.append(words)
             seen_titles.add(tkey)
             if skey:
                 seen_titles.add(skey)
