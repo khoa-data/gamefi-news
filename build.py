@@ -35,7 +35,8 @@ OUT_DIR = ROOT / "site"
 TZ = ZoneInfo(os.getenv("TIMEZONE", "Asia/Ho_Chi_Minh"))
 MAX_AGE_DAYS = float(os.getenv("MAX_AGE_DAYS", "7"))      # tin GameFi ra chậm nên giữ 7 ngày
 MAX_ITEMS = int(os.getenv("MAX_ITEMS", "80"))             # tối đa số tin hiển thị
-WRITE_MAX = int(os.getenv("WRITE_MAX", "10"))             # tối đa số bài AI viết mỗi lần chạy
+WRITE_MAX = int(os.getenv("WRITE_MAX", "10"))
+IMG_MAX = int(os.getenv("IMG_MAX", "40"))                 # tối đa số bài tải trang để lấy ảnh nét mỗi lần             # tối đa số bài AI viết mỗi lần chạy
 SITE_TITLE = os.getenv("SITE_TITLE", "GameFi News")
 PREV_URL = os.getenv("PREV_URL", "")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
@@ -44,11 +45,15 @@ GEMINI_MODELS = [m.strip() for m in os.getenv("GEMINI_MODEL", "gemini-flash-late
 GEMINI_API = "https://generativelanguage.googleapis.com/v1beta"
 AI_STATUS = {"ok": None, "model": "", "error": ""}
 POST_STYLE = os.getenv("POST_STYLE", (
-    "Bài đăng X (Twitter) tiếng Việt, giọng tự nhiên, hấp dẫn nhưng trung lập, không thổi phồng, "
-    "không khuyên mua bán hay đầu tư. Câu đầu là điểm chính của tin. Giữ nguyên tên game, token, "
-    "dự án bằng tiếng Anh. Thêm 1-3 hashtag phù hợp (ví dụ #GameFi #Web3). Ghi nguồn ở cuối dạng "
-    "'Nguồn: <tên báo>'. Không chèn đường link. Tối đa 250 ký tự (chữ có dấu tính gấp đôi, nên viết gọn)."
+    "An English post for X (Twitter). Natural, engaging but neutral tone; no hype, no financial or "
+    "investment advice. First sentence states the key news. Keep game, token and project names as is. "
+    "Add 1-3 relevant hashtags (e.g. #GameFi #Web3Gaming). Then credit the source as 'Source: <outlet>'. "
+    "End with one short call to action asking readers to follow for more GameFi / Web3 gaming news "
+    "(vary the wording, e.g. 'Follow me for more GameFi updates 🎮'). No links. Max 270 characters in total. "
+    "If the news is in Vietnamese, translate it to English."
 ))
+# Đổi POST_STYLE thì các bài cũ sẽ được viết lại theo kiểu mới.
+STYLE_ID = __import__("hashlib").sha1(POST_STYLE.encode()).hexdigest()[:10]
 UA = "Mozilla/5.0 (compatible; gamefi-news-web/1.0; RSS reader)"
 
 _TAG_RE = re.compile(r"<[^>]+>")
@@ -157,8 +162,8 @@ def collect(config: dict):
 
 
 # ---------------------------------------------------------------- AI viết bài
-def load_previous_posts() -> dict[str, str]:
-    """Lấy bài đã viết từ news.json đang online (hoặc site/news.json trên máy) để dùng lại."""
+def load_previous() -> dict[str, dict]:
+    """Lấy tin của lần chạy trước (bài AI, ảnh nét) từ news.json đang online hoặc site/news.json."""
     data = None
     if PREV_URL:
         try:
@@ -170,15 +175,63 @@ def load_previous_posts() -> dict[str, str]:
     local = OUT_DIR / "news.json"
     if data is None and local.exists():
         data = json.loads(local.read_text(encoding="utf-8"))
-    return {it["link"]: it["post"] for it in (data or {}).get("items", []) if it.get("post")}
+    return {it["link"]: it for it in (data or {}).get("items", []) if it.get("link")}
+
+
+# ---------------------------------------------------------------- ảnh nét
+_META_RE = re.compile(r"<meta\s[^>]*>", re.I)
+_ATTR_RE = re.compile(r'([a-zA-Z:_-]+)\s*=\s*("([^"]*)"|\'([^\']*)\')')
+
+
+def page_image(url: str) -> str:
+    """Ảnh lớn mà bài báo khai báo cho mạng xã hội (og:image / twitter:image), thường 1200px."""
+    try:
+        r = requests.get(url, headers={"User-Agent": UA}, timeout=15, stream=True)
+        if not r.ok:
+            return ""
+        head = b""
+        for chunk in r.iter_content(16384):
+            head += chunk
+            if len(head) > 300_000 or b"</head>" in head:
+                break
+        r.close()
+        found = {}
+        for tag in _META_RE.findall(head.decode("utf-8", "ignore")):
+            attrs = {m[0].lower(): (m[2] or m[3]) for m in _ATTR_RE.findall(tag)}
+            key = (attrs.get("property") or attrs.get("name") or "").lower()
+            if key in ("og:image", "og:image:secure_url", "twitter:image", "twitter:image:src") and attrs.get("content"):
+                found.setdefault(key, html.unescape(attrs["content"]).strip())
+        for key in ("og:image:secure_url", "og:image", "twitter:image", "twitter:image:src"):
+            if safe_url(found.get(key, "")):
+                return found[key]
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def add_hd_images(items: list[dict], prev: dict[str, dict]) -> None:
+    todo = []
+    for it in items:
+        old = prev.get(it["link"], {})
+        if old.get("img_hd"):
+            it["image"], it["img_hd"] = old.get("image", it["image"]), True
+        else:
+            todo.append(it)
+    todo = todo[:IMG_MAX]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for it, img in zip(todo, pool.map(lambda x: page_image(x["link"]), todo)):
+            if img:
+                it["image"] = img
+            it["img_hd"] = True  # đã thử, lần sau không tải lại trang
+    print(f"Ảnh nét: đã xử lý {len(todo)} tin mới")
 
 
 def gemini_write(batch: list[dict]) -> dict[int, str]:
     """Gọi Gemini 1 lần cho cả lô tin. Trả về {id: bài viết}."""
-    news = "\n\n".join(f"[{i}] Tiêu đề: {it['title']}\nTóm tắt: {it['summary']}\nNguồn: {it['source']}" for i, it in enumerate(batch))
+    news = "\n\n".join(f"[{i}] Title: {it['title']}\nSummary: {it['summary']}\nSource: {it['source']}" for i, it in enumerate(batch))
     prompt = (
-        f"Bạn là biên tập viên mảng GameFi / Web3 game / crypto game. Với MỖI tin dưới đây, viết 1 bài đăng.\n"
-        f"Yêu cầu: {POST_STYLE}\nChỉ dùng thông tin có trong tin, không bịa số liệu.\n\n{news}"
+        f"You are an editor covering GameFi / Web3 gaming / crypto games. For EACH news item below, write one post.\n"
+        f"Requirements: {POST_STYLE}\nUse only facts from the item; do not invent numbers.\n\n{news}"
     )
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -245,10 +298,11 @@ def gemini_write(batch: list[dict]) -> dict[int, str]:
     return {}
 
 
-def add_posts(items: list[dict]) -> None:
-    prev = load_previous_posts()
+def add_posts(items: list[dict], prev: dict[str, dict]) -> None:
     for it in items:
-        it["post"] = prev.get(it["link"], "")
+        old = prev.get(it["link"], {})
+        it["post"] = old.get("post", "") if old.get("style") == STYLE_ID else ""
+        it["style"] = STYLE_ID
     todo = [it for it in items if not it["post"]][:WRITE_MAX]
     if not todo:
         return
@@ -271,7 +325,9 @@ def render(data: dict) -> str:
 def main() -> int:
     config = json.loads((ROOT / "feeds.json").read_text(encoding="utf-8"))
     items, errors = collect(config)
-    add_posts(items)
+    prev = load_previous()
+    add_hd_images(items, prev)
+    add_posts(items, prev)
     for it in items:
         it["post_len"] = x_length(it["post"]) if it["post"] else 0
     data = {
