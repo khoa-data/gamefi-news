@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>__TITLE__</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --text:#1d2129; --muted:#6b7280; --line:#e5e7eb; --accent:#7c3aed; --chip:#eef0f3; --ok:#15803d; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111317; --card:#1a1d22; --text:#e8eaed; --muted:#9aa0a6; --line:#2c3036; --accent:#a78bfa; --chip:#262a30; --ok:#4ade80; --bad:#f87171; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { position:sticky; top:0; z-index:5; background:var(--card); border-bottom:1px solid var(--line); }
+  .wrap { max-width:1150px; margin:0 auto; padding:0 16px; }
+  .top { display:flex; align-items:center; gap:12px; padding:12px 0 8px; flex-wrap:wrap; }
+  h1 { font-size:20px; margin:0; color:var(--accent); }
+  .updated { color:var(--muted); font-size:13px; }
+  input[type=search] { margin-left:auto; flex:1; min-width:180px; max-width:320px; padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font-size:15px; }
+  @media (max-width:600px) { input[type=search] { margin-left:0; max-width:none; width:100%; } }
+  nav { display:flex; gap:6px; overflow-x:auto; padding:4px 0 10px; scrollbar-width:none; align-items:center; }
+  nav button { flex:none; border:0; background:var(--chip); color:var(--text); padding:6px 14px; border-radius:999px; font-size:14px; cursor:pointer; }
+  nav button[aria-pressed=true] { background:var(--accent); color:#fff; }
+  nav label { flex:none; font-size:14px; color:var(--muted); margin-left:6px; display:flex; gap:4px; align-items:center; cursor:pointer; }
+  main { padding:16px 0 40px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:14px; align-items:start; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .card img { width:100%; aspect-ratio:16/9; object-fit:cover; background:var(--chip); display:block; }
+  .body { padding:12px 14px 14px; display:flex; flex-direction:column; gap:8px; }
+  .meta { font-size:12px; color:var(--muted); display:flex; gap:6px; flex-wrap:wrap; }
+  .tag { color:var(--accent); font-weight:600; }
+  .card h2 { font-size:16px; line-height:1.35; margin:0; }
+  .card h2 a { color:inherit; text-decoration:none; }
+  .card h2 a:hover { text-decoration:underline; }
+  .sum { margin:0; font-size:14px; color:var(--muted); display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  textarea { width:100%; min-height:120px; resize:vertical; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--text); font:15px/1.45 inherit; font-family:inherit; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .row button, .row a.btn { border:1px solid var(--line); background:var(--chip); color:var(--text); padding:6px 12px; border-radius:8px; font-size:14px; cursor:pointer; text-decoration:none; }
+  .row button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .count { font-size:12px; margin-left:auto; }
+  .count.ok { color:var(--ok); } .count.bad { color:var(--bad); font-weight:600; }
+  .nopost { font-size:13px; color:var(--muted); font-style:italic; }
+  .empty { text-align:center; color:var(--muted); padding:40px 0; }
+  footer { color:var(--muted); font-size:12px; padding:0 16px 24px; max-width:1150px; margin:0 auto; }
+  details { margin-top:8px; }
+  #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--text); color:var(--bg); padding:8px 16px; border-radius:8px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; }
+  #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="top">
+      <h1>__TITLE__</h1>
+      <span class="updated" id="updated"></span>
+      <input type="search" id="q" placeholder="Tìm tin, tên game, token…" aria-label="Tìm tin">
+    </div>
+    <nav id="tabs" aria-label="Chủ đề"></nav>
+  </div>
+</header>
+<main class="wrap">
+  <div class="grid" id="list"></div>
+  <div class="empty" id="empty" hidden>Không có tin phù hợp.</div>
+</main>
+<footer>
+  Tin lấy tự động từ RSS, bài viết do AI soạn: hãy đọc lại và kiểm tra với bài gốc trước khi đăng. Bạn có thể sửa bài ngay trong ô (chỉ lưu trên máy bạn). Trang tự làm mới mỗi 10 phút.
+  <details id="errbox" hidden><summary>Nguồn tin bị lỗi lần cập nhật này</summary><ul id="errs"></ul></details>
+</footer>
+<div id="toast" role="status"></div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+(() => {
+  let data = JSON.parse(document.getElementById("data").textContent);
+  let cat = new URLSearchParams(location.search).get("c") || "Tất cả";
+  let onlyPost = false;
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props = {}, kids = []) => { const n = Object.assign(document.createElement(tag), props); kids.forEach(k => n.append(k)); return n; };
+  const store = { get: k => { try { return localStorage.getItem(k); } catch (_) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} } };
+
+  // Đếm ký tự kiểu X: chữ có dấu tiếng Việt (ngoài dải 0-4351) tính 2.
+  const LIGHT = [[0, 4351], [8192, 8205], [8208, 8223], [8242, 8247]];
+  const xlen = (s) => { let n = 0; for (const ch of s.normalize("NFC")) { const c = ch.codePointAt(0); n += LIGHT.some(([a, b]) => c >= a && c <= b) ? 1 : 2; } return n; };
+  const norm = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[đĐ]/g, "d").toLowerCase();
+  function ago(ts) {
+    const s = Math.max(0, Date.now() / 1000 - ts);
+    if (s < 3600) return Math.max(1, Math.round(s / 60)) + " phút trước";
+    if (s < 86400) return Math.round(s / 3600) + " giờ trước";
+    return Math.round(s / 86400) + " ngày trước";
+  }
+  function toast(msg) { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 1500); }
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); }
+    catch (_) { const ta = el("textarea", { value: text }); document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+    toast("Đã sao chép");
+  }
+
+  function tabs() {
+    const nav = $("tabs"); nav.replaceChildren();
+    ["Tất cả", ...data.categories].forEach(c => {
+      const b = el("button", { textContent: c, type: "button" });
+      b.setAttribute("aria-pressed", String(c === cat));
+      b.onclick = () => { cat = c; history.replaceState(null, "", c === "Tất cả" ? location.pathname : "?c=" + encodeURIComponent(c)); tabs(); list(); };
+      nav.append(b);
+    });
+    const cb = el("input", { type: "checkbox", checked: onlyPost, onchange: (e) => { onlyPost = e.target.checked; list(); } });
+    nav.append(el("label", {}, [cb, "Chỉ tin đã có bài"]));
+  }
+
+  function card(it) {
+    const c = el("article", { className: "card" });
+    if (it.image) { const img = el("img", { src: it.image, alt: "", loading: "lazy", referrerPolicy: "no-referrer" }); img.onerror = () => img.remove(); c.append(img); }
+    const body = el("div", { className: "body" }, [
+      el("div", { className: "meta" }, [el("span", { className: "tag", textContent: it.category }), el("span", { textContent: "· " + it.source }), el("span", { textContent: "· " + ago(it.ts) })]),
+      el("h2", {}, [el("a", { href: it.link, target: "_blank", rel: "noopener noreferrer", textContent: it.title })]),
+    ]);
+    if (it.summary) body.append(el("p", { className: "sum", textContent: it.summary }));
+    if (it.post) {
+      const key = "edit:" + it.link;
+      const ta = el("textarea", { value: store.get(key) ?? it.post });
+      const cnt = el("span", { className: "count" });
+      const upd = () => { const n = xlen(ta.value); cnt.textContent = n + "/280 ký tự X"; cnt.className = "count " + (n > 280 ? "bad" : "ok"); };
+      ta.oninput = () => { store.set(key, ta.value); upd(); }; upd();
+      const reset = el("button", { type: "button", textContent: "Về bản AI", onclick: () => { ta.value = it.post; store.set(key, it.post); upd(); } });
+      const row = el("div", { className: "row" }, [el("button", { type: "button", className: "primary", textContent: "Sao chép bài", onclick: () => copy(ta.value) }), reset]);
+      if (it.image) row.append(el("a", { className: "btn", href: it.image, target: "_blank", rel: "noopener noreferrer", textContent: "Mở ảnh" }));
+      row.append(cnt);
+      body.append(ta, row);
+    } else {
+      body.append(el("div", { className: "nopost", textContent: "AI chưa viết bài cho tin này (sẽ viết ở lần cập nhật sau)." }));
+      if (it.image) body.append(el("div", { className: "row" }, [el("a", { className: "btn", href: it.image, target: "_blank", rel: "noopener noreferrer", textContent: "Mở ảnh" })]));
+    }
+    c.append(body);
+    return c;
+  }
+
+  function list() {
+    const q = norm($("q").value.trim());
+    const items = data.items.filter(it => (cat === "Tất cả" || it.category === cat) && (!onlyPost || it.post) && (!q || norm(it.title + " " + it.summary + " " + it.post).includes(q)));
+    const frag = document.createDocumentFragment();
+    items.forEach(it => frag.append(card(it)));
+    $("list").replaceChildren(frag);
+    $("empty").hidden = items.length > 0;
+    const written = data.items.filter(it => it.post).length;
+    $("updated").textContent = "Cập nhật " + data.updated_text + " · " + data.items.length + " tin · " + written + " bài AI";
+    $("errbox").hidden = !(data.errors && data.errors.length);
+    $("errs").replaceChildren(...(data.errors || []).map(e => el("li", { textContent: e.feed + ": " + e.error })));
+  }
+
+  async function refresh() {
+    if (document.activeElement && document.activeElement.tagName === "TEXTAREA") return; // đang sửa bài thì không làm mới
+    try {
+      const r = await fetch("news.json?t=" + Date.now(), { cache: "no-store" });
+      if (!r.ok) return;
+      const fresh = await r.json();
+      if (fresh.updated > data.updated) { data = fresh; tabs(); list(); }
+    } catch (_) { /* mở file trực tiếp trên máy thì bỏ qua */ }
+  }
+
+  $("q").addEventListener("input", list);
+  tabs(); list();
+  setInterval(refresh, 10 * 60 * 1000);
+})();
+</script>
+</body>
+</html>

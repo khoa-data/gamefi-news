@@ -1,0 +1,24 @@
+{
+  "keywords": ["gamefi", "game", "gaming", "play-to-earn", "play to earn", "p2e", "metaverse", "esports", "trò chơi", "axie", "ronin", "immutable", "the sandbox", "illuvium", "pixels", "off the grid", "nft game"],
+  "categories": {
+    "GameFi / Web3 game": {
+      "filter": false,
+      "feeds": [
+        "https://cointelegraph.com/rss/tag/gamefi",
+        "https://cointelegraph.com/rss/tag/play-to-earn",
+        "https://blockchaingamer.biz/feed/",
+        "https://playtoearn.com/rss"
+      ]
+    },
+    "Tin crypto có nhắc tới game": {
+      "filter": true,
+      "feeds": [
+        "https://decrypt.co/feed",
+        "https://www.coindesk.com/arc/outboundfeeds/rss/",
+        "https://cointelegraph.com/rss",
+        "https://vn.beincrypto.com/feed/",
+        "https://blogtienao.com/feed/"
+      ]
+    }
+  }
+}

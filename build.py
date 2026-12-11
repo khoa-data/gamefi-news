@@ -1,0 +1,260 @@
+"""
+Web tin GameFi tự cập nhật + AI viết sẵn bài để bạn tự đăng.
+
+1. Đọc RSS trong feeds.json (chủ đề có "filter": true chỉ giữ tin chứa từ khóa trong "keywords").
+2. Lấy lại bài AI đã viết ở lần chạy trước (từ news.json của chính trang web, qua PREV_URL)
+   để không viết lại, không tốn lượt gọi AI.
+3. Tin mới chưa có bài: Gemini (free tier) viết bài tiếng Việt ngắn, hợp để đăng X.
+4. Tạo site/index.html + site/news.json (GitHub Actions deploy lên GitHub Pages).
+
+Chạy:  python build.py
+Yêu cầu: Python >= 3.10, feedparser 6.0.12, requests 2.34.2.
+Biến môi trường: GEMINI_API_KEY (không có thì chỉ hiện tin, không viết bài), PREV_URL,
+MAX_AGE_DAYS, MAX_ITEMS, WRITE_MAX, GEMINI_MODEL, POST_STYLE, SITE_TITLE, TIMEZONE.
+"""
+from __future__ import annotations
+
+import calendar
+import html
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import feedparser
+import requests
+
+ROOT = Path(__file__).resolve().parent
+OUT_DIR = ROOT / "site"
+TZ = ZoneInfo(os.getenv("TIMEZONE", "Asia/Ho_Chi_Minh"))
+MAX_AGE_DAYS = float(os.getenv("MAX_AGE_DAYS", "7"))      # tin GameFi ra chậm nên giữ 7 ngày
+MAX_ITEMS = int(os.getenv("MAX_ITEMS", "80"))             # tối đa số tin hiển thị
+WRITE_MAX = int(os.getenv("WRITE_MAX", "10"))             # tối đa số bài AI viết mỗi lần chạy
+SITE_TITLE = os.getenv("SITE_TITLE", "GameFi News")
+PREV_URL = os.getenv("PREV_URL", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODELS = [m.strip() for m in os.getenv("GEMINI_MODEL", "gemini-flash-latest,gemini-2.5-flash,gemini-2.5-flash-lite").split(",") if m.strip()]
+POST_STYLE = os.getenv("POST_STYLE", (
+    "Bài đăng X (Twitter) tiếng Việt, giọng tự nhiên, hấp dẫn nhưng trung lập, không thổi phồng, "
+    "không khuyên mua bán hay đầu tư. Câu đầu là điểm chính của tin. Giữ nguyên tên game, token, "
+    "dự án bằng tiếng Anh. Thêm 1-3 hashtag phù hợp (ví dụ #GameFi #Web3). Ghi nguồn ở cuối dạng "
+    "'Nguồn: <tên báo>'. Không chèn đường link. Tối đa 250 ký tự (chữ có dấu tính gấp đôi, nên viết gọn)."
+))
+UA = "Mozilla/5.0 (compatible; gamefi-news-web/1.0; RSS reader)"
+
+_TAG_RE = re.compile(r"<[^>]+>")
+_IMG_RE = re.compile(r"<img[^>]+src=[\"']([^\"']+)", re.I)
+_WS_RE = re.compile(r"\s+")
+_UTM_RE = re.compile(r"[?&]utm_[^#]*$")
+
+
+# ---------------------------------------------------------------- tiện ích
+def clean_text(raw: str, limit: int = 300) -> str:
+    text = html.unescape(_TAG_RE.sub(" ", raw or ""))
+    text = _WS_RE.sub(" ", text).strip()
+    return text if len(text) <= limit else text[: limit - 1].rsplit(" ", 1)[0] + "…"
+
+
+def safe_url(url: str) -> str:
+    url = (url or "").strip()
+    return url if url.startswith(("https://", "http://")) else ""
+
+
+def find_image(entry) -> str:
+    for key in ("media_content", "media_thumbnail"):
+        for m in entry.get(key) or []:
+            if m.get("url"):
+                return m["url"]
+    for link in entry.get("links") or []:
+        if link.get("rel") == "enclosure" and str(link.get("type", "")).startswith("image"):
+            return link.get("href", "")
+    for c in entry.get("content") or []:
+        m = _IMG_RE.search(c.get("value", "") or "")
+        if m:
+            return m.group(1)
+    m = _IMG_RE.search(entry.get("summary", "") or "")
+    return m.group(1) if m else ""
+
+
+def keyword_match(text: str, keywords: list[str]) -> bool:
+    low = text.lower()
+    for kw in keywords:
+        k = kw.lower()
+        if k.isascii():
+            if re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])", low):
+                return True
+        elif k in low:
+            return True
+    return False
+
+
+# Đếm ký tự theo cách của X (twitter-text v3): chữ tiếng Việt có dấu như "ế", "ạ" tính 2.
+_LIGHT = [(0, 4351), (8192, 8205), (8208, 8223), (8242, 8247)]
+
+
+def x_length(text: str) -> int:
+    return sum(1 if any(a <= ord(ch) <= b for a, b in _LIGHT) else 2 for ch in unicodedata.normalize("NFC", text))
+
+
+# ---------------------------------------------------------------- thu thập tin
+def fetch_feed(url: str):
+    """Trả về (url, [(nguồn, entry)], lỗi). 1 feed hỏng không làm hỏng cả trang."""
+    try:
+        r = requests.get(url, headers={"User-Agent": UA}, timeout=20)
+        r.raise_for_status()
+        parsed = feedparser.parse(r.content)
+        if not parsed.entries:
+            return url, [], f"không có tin hoặc không phải RSS ({parsed.get('bozo_exception', '')})"
+        source = clean_text(parsed.feed.get("title", ""), 40) or re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
+        return url, [(source, e) for e in parsed.entries], None
+    except Exception as exc:  # noqa: BLE001
+        return url, [], str(exc)
+
+
+def collect(config: dict):
+    now = time.time()
+    keywords = config.get("keywords", [])
+    jobs = [(cat, c.get("filter", False), url) for cat, c in config["categories"].items() for url in c["feeds"]]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = {u: (e, err) for u, e, err in pool.map(fetch_feed, sorted({u for _, _, u in jobs}))}
+
+    items, seen_links, seen_titles, errors = [], set(), set(), []
+    for cat, use_filter, url in jobs:
+        entries, err = results[url]
+        if err:
+            errors.append({"feed": url, "error": err[:200]})
+            print(f"[WARN] {url}: {err}", file=sys.stderr)
+        for source, e in entries:
+            link = _UTM_RE.sub("", safe_url(e.get("link", "")))
+            title = clean_text(e.get("title", ""), 200)
+            summary = clean_text(e.get("summary", ""))
+            tkey = title.lower()
+            if not link or not title or link in seen_links or tkey in seen_titles:
+                continue
+            if use_filter and not keyword_match(title + " " + summary, keywords):
+                continue
+            t = e.get("published_parsed") or e.get("updated_parsed")
+            ts = calendar.timegm(t) if t else now
+            if now - ts > MAX_AGE_DAYS * 86400:
+                continue
+            seen_links.add(link)
+            seen_titles.add(tkey)
+            items.append({
+                "category": cat, "title": title, "link": link, "summary": summary,
+                "image": safe_url(find_image(e)), "source": source, "ts": int(min(ts, now)), "post": "",
+            })
+    items.sort(key=lambda x: x["ts"], reverse=True)
+    return items[:MAX_ITEMS], errors
+
+
+# ---------------------------------------------------------------- AI viết bài
+def load_previous_posts() -> dict[str, str]:
+    """Lấy bài đã viết từ news.json đang online (hoặc site/news.json trên máy) để dùng lại."""
+    data = None
+    if PREV_URL:
+        try:
+            r = requests.get(PREV_URL, params={"t": int(time.time())}, headers={"User-Agent": UA}, timeout=20)
+            if r.ok:
+                data = r.json()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[WARN] không đọc được PREV_URL: {exc}", file=sys.stderr)
+    local = OUT_DIR / "news.json"
+    if data is None and local.exists():
+        data = json.loads(local.read_text(encoding="utf-8"))
+    return {it["link"]: it["post"] for it in (data or {}).get("items", []) if it.get("post")}
+
+
+def gemini_write(batch: list[dict]) -> dict[int, str]:
+    """Gọi Gemini 1 lần cho cả lô tin. Trả về {id: bài viết}."""
+    news = "\n\n".join(f"[{i}] Tiêu đề: {it['title']}\nTóm tắt: {it['summary']}\nNguồn: {it['source']}" for i, it in enumerate(batch))
+    prompt = (
+        f"Bạn là biên tập viên mảng GameFi / Web3 game / crypto game. Với MỖI tin dưới đây, viết 1 bài đăng.\n"
+        f"Yêu cầu: {POST_STYLE}\nChỉ dùng thông tin có trong tin, không bịa số liệu.\n\n{news}"
+    )
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.7,
+            "responseMimeType": "application/json",
+            "responseSchema": {
+                "type": "ARRAY",
+                "items": {"type": "OBJECT", "properties": {"id": {"type": "INTEGER"}, "post": {"type": "STRING"}}, "required": ["id", "post"]},
+            },
+        },
+    }
+    last_err = None
+    for model in GEMINI_MODELS:
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"},
+                json=body, timeout=120,
+            )
+            if r.status_code in (404, 429, 500, 503):
+                last_err = f"{model}: HTTP {r.status_code} {r.text[:200]}"
+                continue
+            r.raise_for_status()
+            text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            out = {int(x["id"]): x["post"].strip() for x in json.loads(text) if str(x.get("post", "")).strip()}
+            print(f"Gemini ({model}) viết {len(out)}/{len(batch)} bài")
+            return out
+        except Exception as exc:  # noqa: BLE001
+            last_err = f"{model}: {exc}"
+    print(f"[WARN] Gemini lỗi, bỏ qua lần này: {last_err}", file=sys.stderr)
+    return {}
+
+
+def add_posts(items: list[dict]) -> None:
+    prev = load_previous_posts()
+    for it in items:
+        it["post"] = prev.get(it["link"], "")
+    todo = [it for it in items if not it["post"]][:WRITE_MAX]
+    if not todo:
+        return
+    if not GEMINI_API_KEY:
+        print("Chưa có GEMINI_API_KEY: chỉ hiện tin, không viết bài.")
+        return
+    for i, post in gemini_write(todo).items():
+        if 0 <= i < len(todo):
+            todo[i]["post"] = post
+
+
+# ---------------------------------------------------------------- xuất trang
+def render(data: dict) -> str:
+    payload = json.dumps(data, ensure_ascii=False).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    template = (ROOT / "template.html").read_text(encoding="utf-8")
+    return template.replace("__TITLE__", html.escape(SITE_TITLE)).replace("__DATA__", payload)
+
+
+def main() -> int:
+    config = json.loads((ROOT / "feeds.json").read_text(encoding="utf-8"))
+    items, errors = collect(config)
+    add_posts(items)
+    for it in items:
+        it["post_len"] = x_length(it["post"]) if it["post"] else 0
+    data = {
+        "title": SITE_TITLE,
+        "categories": list(config["categories"].keys()),
+        "updated": int(time.time()),
+        "updated_text": datetime.now(TZ).strftime("%H:%M %d/%m/%Y"),
+        "items": items,
+        "errors": errors,
+    }
+    OUT_DIR.mkdir(exist_ok=True)
+    (OUT_DIR / "news.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (OUT_DIR / "index.html").write_text(render(data), encoding="utf-8")
+    (OUT_DIR / ".nojekyll").write_text("", encoding="utf-8")
+    written = sum(1 for it in items if it["post"])
+    print(f"OK: {len(items)} tin, {written} bài đã viết, {len(errors)} feed lỗi -> {OUT_DIR / 'index.html'}")
+    # Không lấy được tin nào thì báo lỗi để giữ trang cũ, không đăng trang trống.
+    return 0 if items else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
