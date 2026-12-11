@@ -124,7 +124,10 @@ def x_length(text: str) -> int:
 def fetch_feed(url: str):
     """Trả về (url, [(nguồn, entry)], lỗi). 1 feed hỏng không làm hỏng cả trang."""
     try:
-        r = requests.get(url, headers={"User-Agent": UA}, timeout=20)
+        try:
+            r = requests.get(url, headers={"User-Agent": UA}, timeout=20)
+        except requests.exceptions.Timeout:  # báo chậm: thử lại 1 lần, chờ lâu hơn
+            r = requests.get(url, headers={"User-Agent": UA}, timeout=40)
         r.raise_for_status()
         parsed = feedparser.parse(r.content)
         if not parsed.entries:
@@ -598,10 +601,27 @@ def drop_low_score(items: list[dict], config: dict):
     return keep, hidden
 
 
+def keep_old_on_error(items: list[dict], prev: dict[str, dict], errors: list[dict], config: dict) -> None:
+    """Báo nào lỗi/chậm lần này thì giữ lại tin cũ của chủ đề đó, để tab không bị trống."""
+    failed = {cat for cat, c in config["categories"].items() if any(e["feed"] in c["feeds"] for e in errors)}
+    if not failed:
+        return
+    have = {it["link"] for it in items}
+    now = time.time()
+    old = [dict(it) for it in prev.values()
+           if it.get("category") in failed and it["link"] not in have and now - it.get("ts", 0) <= MAX_AGE_DAYS * 86400]
+    if old:
+        print(f"Giữ {len(old)} tin cũ vì feed lỗi: {', '.join(sorted(failed))}")
+        items.extend(old)
+        items.sort(key=lambda x: x["ts"], reverse=True)
+        del items[MAX_ITEMS:]
+
+
 def main() -> int:
     config = json.loads((ROOT / "feeds.json").read_text(encoding="utf-8"))
     items, errors = collect(config)
     prev = load_previous()
+    keep_old_on_error(items, prev, errors, config)
     add_hd_images(items, prev)
     add_posts(items, prev)
     items, hidden = drop_low_score(items, config)
