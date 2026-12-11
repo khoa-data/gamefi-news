@@ -639,6 +639,7 @@ def main() -> int:
         "warnings": WARNINGS,
         # tin bị ẩn vì điểm thấp: giữ điểm lại để lần sau không phải nhờ AI chấm lại
         "hidden": [{k: it.get(k) for k in ("link", "title", "score", "style", "post")} for it in hidden],
+        "repo": os.getenv("GITHUB_REPOSITORY", ""),  # để nút "Mở Actions" trên trang trỏ đúng repo
         "ai": {**AI_STATUS, "model": AI_STATUS.get("model") or PREV_MODEL},
     }
     OUT_DIR.mkdir(exist_ok=True)

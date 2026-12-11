@@ -54,6 +54,21 @@
   .empty { text-align:center; color:var(--muted); padding:40px 0; }
   footer { color:var(--muted); font-size:12px; padding:0 16px 24px; max-width:1150px; margin:0 auto; }
   details { margin-top:8px; }
+  .alert { background:#fef3c7; color:#78350f; border:1px solid #f59e0b; border-radius:10px; padding:10px 14px; margin-bottom:14px; font-size:14px; }
+  .alert a { color:inherit; font-weight:600; }
+  @media (prefers-color-scheme: dark) { .alert { background:#3b2f10; color:#fde68a; border-color:#a16207; } }
+  .today { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:12px; padding:10px 14px; margin-bottom:16px; }
+  .today summary { cursor:pointer; font-weight:700; font-size:16px; }
+  .today .sub { font-weight:400; color:var(--muted); font-size:13px; margin-left:6px; }
+  .today ol { list-style:none; margin:10px 0 2px; padding:0; display:flex; flex-direction:column; gap:8px; }
+  .today li { display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:8px 0; border-top:1px solid var(--line); }
+  .today .slot { flex:none; width:84px; font-weight:700; color:var(--muted); }
+  .today li.next .slot { color:var(--accent); }
+  .today li.done { opacity:.5; }
+  .today .t { flex:1; min-width:200px; font-size:14px; }
+  .today .t small { color:var(--muted); display:block; }
+  .today .row { flex:none; }
+  .card.flash { outline:3px solid var(--accent); }
   #toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:var(--text); color:var(--bg); padding:8px 16px; border-radius:8px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; }
   #toast.show { opacity:1; }
 </style>
@@ -70,6 +85,8 @@
   </div>
 </header>
 <main class="wrap">
+  <div class="alert" id="alert" hidden></div>
+  <details class="today" id="today" hidden open></details>
   <div class="grid" id="list"></div>
   <div class="empty" id="empty" hidden>Không có tin phù hợp.</div>
 </main>
@@ -105,6 +122,62 @@
     try { await navigator.clipboard.writeText(text); }
     catch (_) { const ta = el("textarea", { value: text }); document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
     toast("Đã sao chép");
+  }
+
+  const hash = (s) => { let h = 0; for (const ch of s) h = (h * 31 + ch.codePointAt(0)) | 0; return h; };
+  const postText = (it) => store.get("edit:" + it.link + ":" + hash(it.post)) ?? it.post;
+  const cardId = (it) => "it" + (hash(it.link) >>> 0);
+  const SLOTS = ["08:00", "12:00", "17:00", "20:00", "22:00"]; // giờ đăng gợi ý (giờ máy bạn), nhiều người lướt X nhất
+  const PER_DAY = SLOTS.length;
+
+  function today() {
+    // Khung "Hôm nay đăng gì": 5 tin hot nhất chưa đăng, xếp theo khung giờ gợi ý.
+    const box = $("today");
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const postedToday = data.items.filter(it => Number(store.get("posted:" + it.link)) >= start);
+    const fresh = Date.now() / 1000 - 2 * 86400;
+    const hm = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+    let freeSlots = SLOTS.filter(t => t >= hm).slice(0, Math.max(0, PER_DAY - postedToday.length)); // chỉ các khung giờ còn lại trong ngày
+    if (!freeSlots.length && postedToday.length < PER_DAY) freeSlots = ["Ngay"];
+    const picks = data.items.filter(it => it.post && !store.get("posted:" + it.link) && (it.score || 0) >= 5 && it.ts >= fresh)
+      .sort((a, b) => (b.score || 0) - (a.score || 0) || b.ts - a.ts).slice(0, freeSlots.length);
+    const nextIdx = 0;
+    const head = el("summary", { textContent: "📅 Hôm nay đăng gì" }, []);
+    head.append(el("span", { className: "sub", textContent: "Đã đăng hôm nay " + postedToday.length + "/" + PER_DAY + " · đăng đều mỗi ngày để tăng follow" }));
+    const ol = el("ol");
+    postedToday.forEach((it) => ol.append(el("li", { className: "done" }, [el("span", { className: "slot", textContent: "✓ Đã đăng" }), el("span", { className: "t", textContent: it.title })])));
+    picks.forEach((it, i) => {
+      const go = () => { window.open("https://x.com/intent/tweet?text=" + encodeURIComponent(postText(it)), "_blank", "noopener"); store.set("posted:" + it.link, String(Date.now())); today(); list(); };
+      const show = () => { cat = "Tất cả"; $("q").value = ""; history.replaceState(null, "", location.pathname); tabs(); list();
+        const c = document.getElementById(cardId(it)); if (c) { c.scrollIntoView({ behavior: "smooth", block: "center" }); c.classList.add("flash"); setTimeout(() => c.classList.remove("flash"), 1800); } };
+      ol.append(el("li", { className: i === nextIdx ? "next" : "" }, [
+        el("span", { className: "slot", textContent: (i === nextIdx ? "▶ " : "") + freeSlots[i] }),
+        el("span", { className: "t" }, [el("b", { textContent: "🔥" + it.score + " " }), it.title, el("small", { textContent: it.category + " · " + it.source + " · " + ago(it.ts) + (it.thread ? " · có bản thread" : "") })]),
+        el("div", { className: "row" }, [el("button", { type: "button", className: "primary", textContent: "Đăng lên X", onclick: go }), el("button", { type: "button", textContent: "Xem bài", onclick: show })]),
+      ]));
+    });
+    if (!picks.length && postedToday.length < PER_DAY) ol.append(el("li", {}, [el("span", { className: "t", textContent: "Chưa có tin đủ hot (từ 5 điểm, trong 2 ngày) mà bạn chưa đăng. Trang sẽ tự có tin mới sau mỗi giờ." })]));
+    if (postedToday.length >= PER_DAY) ol.append(el("li", {}, [el("span", { className: "t", textContent: "🎉 Xong chỉ tiêu hôm nay. Mai quay lại nhé!" })]));
+    box.replaceChildren(head, ol);
+    box.hidden = false;
+  }
+
+  function alerts() {
+    // Cảnh báo ngay đầu trang khi AI lỗi hoặc trang lâu không cập nhật.
+    const msgs = [];
+    if (data.ai && data.ai.ok === false) msgs.push("AI (Gemini) đang lỗi nên tin mới chưa có bài viết. Thường do Google quá tải hoặc hết lượt miễn phí trong ngày, sẽ tự chạy lại ở lần cập nhật sau.");
+    else if ((data.warnings || []).length) msgs.push("AI gặp lỗi tạm thời ở lần cập nhật này (" + data.warnings.length + " lỗi), một số bài hoặc thread sẽ được viết bù ở lần sau.");
+    const hours = (Date.now() / 1000 - data.updated) / 3600;
+    if (hours > 3) msgs.push("Trang đã " + Math.floor(hours) + " giờ chưa cập nhật (bình thường là mỗi giờ). Hãy mở tab Actions trên GitHub xem lần chạy gần nhất có lỗi không.");
+    const box = $("alert");
+    box.hidden = !msgs.length;
+    if (!msgs.length) return;
+    const kids = [];
+    msgs.forEach((m, i) => { if (i) kids.push(el("br")); kids.push("⚠️ " + m); });
+    if (data.repo) kids.push(" ", el("a", { href: "https://github.com/" + data.repo + "/actions", target: "_blank", rel: "noopener", textContent: "Mở Actions" }));
+    kids.push(" ", el("a", { href: "#errbox", textContent: "Xem chi tiết", onclick: () => { $("errbox").open = true; } }));
+    box.replaceChildren(...kids);
   }
 
   function tabs() {
@@ -146,7 +219,7 @@
 
   function card(it) {
     const pkey = "posted:" + it.link;
-    const c = el("article", { className: "card" + (store.get(pkey) ? " posted" : "") });
+    const c = el("article", { className: "card" + (store.get(pkey) ? " posted" : ""), id: cardId(it) });
     if (it.image) { const img = el("img", { src: it.image, alt: "", loading: "lazy", referrerPolicy: "no-referrer" }); img.onerror = () => img.remove(); c.append(img); }
     const body = el("div", { className: "body" }, [
       el("div", { className: "meta" }, [el("span", { className: "tag", textContent: it.category }), el("span", { textContent: "· " + it.source }), el("span", { textContent: "· " + ago(it.ts) }),
@@ -164,9 +237,9 @@
       ta.oninput = () => { store.set(key, ta.value); upd(); }; upd();
       const reset = el("button", { type: "button", textContent: "Về bản AI", onclick: () => { ta.value = it.post; store.set(key, it.post); upd(); } });
       const setPosted = (v) => { if (v) store.set(pkey, String(Date.now())); else { try { localStorage.removeItem(pkey); } catch (_) {} } c.classList.toggle("posted", v); mark.textContent = v ? "✓ Đã đăng (bỏ)" : "Đánh dấu đã đăng"; };
-      const mark = el("button", { type: "button", onclick: () => setPosted(!store.get(pkey)) });
+      const mark = el("button", { type: "button", onclick: () => { setPosted(!store.get(pkey)); today(); } });
       const tw = el("button", { type: "button", className: "primary", textContent: "Đăng lên X", title: "Mở X với bài soạn sẵn, bạn tự đính ảnh và bấm Post",
-        onclick: () => { window.open("https://x.com/intent/tweet?text=" + encodeURIComponent(ta.value), "_blank", "noopener"); setPosted(true); } });
+        onclick: () => { window.open("https://x.com/intent/tweet?text=" + encodeURIComponent(ta.value), "_blank", "noopener"); setPosted(true); today(); } });
       const row = el("div", { className: "row" }, [tw, el("button", { type: "button", textContent: "Sao chép bài", onclick: () => copy(ta.value) }), mark, reset]);
       setPosted(!!store.get(pkey));
       if (it.image) row.append(el("a", { className: "btn", href: it.image, target: "_blank", rel: "noopener noreferrer", textContent: "Mở ảnh" }));
@@ -191,7 +264,7 @@
     $("empty").hidden = items.length > 0;
     const written = data.items.filter(it => it.post).length;
     $("updated").textContent = "Cập nhật " + data.updated_text + " · " + data.items.length + " tin · " + written + " bài AI";
-    const errs = (data.errors || []).map(e => e.feed + ": " + e.error);
+    const errs = (data.errors || []).map(e => e.feed + ": " + e.error).concat((data.warnings || []).map(w => "AI: " + w));
     if (data.ai && data.ai.ok === false) errs.unshift("AI (Gemini): " + data.ai.error);
     $("errbox").hidden = errs.length === 0;
     $("errs").replaceChildren(...errs.map(t => el("li", { textContent: t })));
@@ -203,13 +276,14 @@
       const r = await fetch("news.json?t=" + Date.now(), { cache: "no-store" });
       if (!r.ok) return;
       const fresh = await r.json();
-      if (fresh.updated > data.updated) { data = fresh; tabs(); list(); }
+      if (fresh.updated > data.updated) { data = fresh; tabs(); list(); today(); alerts(); }
     } catch (_) { /* mở file trực tiếp trên máy thì bỏ qua */ }
   }
 
   $("q").addEventListener("input", list);
-  tabs(); list();
+  tabs(); list(); today(); alerts();
   setInterval(refresh, 10 * 60 * 1000);
+  setInterval(() => { today(); alerts(); }, 60 * 1000); // đổi khung giờ "▶" theo đồng hồ
 })();
 </script>
 </body>
