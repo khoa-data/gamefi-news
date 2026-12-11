@@ -67,6 +67,22 @@
         "https://cryptopotato.com/feed/",
         "https://coingape.com/feed/"
       ]
+    },
+    "Dự án crypto": {
+      "filter": "project",
+      "feeds": [
+        "https://decrypt.co/feed",
+        "https://cointelegraph.com/rss",
+        "https://beincrypto.com/feed/",
+        "https://cryptoslate.com/feed/",
+        "https://cryptonews.com/news/feed/",
+        "https://cryptopotato.com/feed/",
+        "https://coingape.com/feed/",
+        "https://blockworks.co/feed",
+        "https://www.theblock.co/rss.xml",
+        "https://news.google.com/rss/search?q=crypto+(airdrop+OR+mainnet+OR+%22raises%22+OR+%22token+launch%22+OR+exploit)+when:2d&hl=en-US&gl=US&ceid=US:en"
+      ],
+      "max": 25
     }
   },
   "exclude": [
@@ -82,7 +98,20 @@
     " to usd",
     "price analysis",
     "how to buy",
-    "exchange rate"
+    "exchange rate",
+    "presale",
+    "pre-sale",
+    "sponsored",
+    "best crypto to buy",
+    "crypto to buy",
+    "next 100x",
+    "100x",
+    "meme coin to buy",
+    "could hit",
+    "will hit",
+    "technical analysis",
+    "whales buy",
+    "etf flows"
   ],
   "web3_keywords": [
     "web3",
@@ -116,5 +145,47 @@
     "KuCoin",
     "CoinMarketCap",
     "CoinGecko"
+  ],
+  "project_keywords": [
+    "airdrop",
+    "mainnet",
+    "testnet",
+    "launches",
+    "launch",
+    "goes live",
+    "raises",
+    "raised",
+    "funding",
+    "seed round",
+    "series a",
+    "series b",
+    "tge",
+    "token generation",
+    "listing",
+    "lists",
+    "listed",
+    "partnership",
+    "partners with",
+    "integrates",
+    "integration",
+    "upgrade",
+    "hard fork",
+    "protocol",
+    "rollup",
+    "layer 2",
+    "layer-2",
+    "l2",
+    "hack",
+    "hacked",
+    "exploit",
+    "drained",
+    "acquires",
+    "acquisition",
+    "unveils",
+    "debuts",
+    "roadmap",
+    "staking",
+    "restaking",
+    "dao"
   ]
 }

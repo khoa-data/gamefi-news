@@ -137,7 +137,6 @@ def fetch_feed(url: str):
 def collect(config: dict):
     now = time.time()
     keywords = config.get("keywords", [])
-    web3_words = config.get("web3_keywords", [])
     excludes = [x.lower() for x in config.get("exclude", [])]
     bad_sources = {x.lower() for x in config.get("exclude_sources", [])}
     kept_words: list[set] = []
@@ -167,8 +166,8 @@ def collect(config: dict):
             skey = slug if len(slug) >= 15 and "-" in slug else None  # cùng bài đăng ở 2 phiên bản (vd. VN/EN)
             if not link or not title or link in seen_links or tkey in seen_titles or (skey and skey in seen_titles):
                 continue
-            if use_filter == "web3":  # báo game thường: chỉ giữ tin có yếu tố blockchain/crypto
-                if not keyword_match(title + " " + summary, web3_words):
+            if isinstance(use_filter, str):  # bộ từ khóa riêng, vd. "web3" -> web3_keywords, "project" -> project_keywords
+                if not keyword_match(title + " " + summary, config.get(use_filter + "_keywords", [])):
                     continue
             elif use_filter and not keyword_match(title + " " + summary, keywords):
                 continue
@@ -194,7 +193,15 @@ def collect(config: dict):
                 "image": safe_url(find_image(e)), "source": item_source, "ts": int(min(ts, now)), "post": "",
             })
     items.sort(key=lambda x: x["ts"], reverse=True)
-    return items[:MAX_ITEMS], errors
+    # Chủ đề có "max" (vd. Dự án crypto ra rất nhiều tin) chỉ giữ N tin mới nhất, để không đẩy tin GameFi ra khỏi trang.
+    count: dict[str, int] = {}
+    kept = []
+    for it in items:
+        cap = config["categories"].get(it["category"], {}).get("max")
+        count[it["category"]] = count.get(it["category"], 0) + 1
+        if cap is None or count[it["category"]] <= cap:
+            kept.append(it)
+    return kept[:MAX_ITEMS], errors
 
 
 # ---------------------------------------------------------------- AI viết bài
@@ -304,15 +311,30 @@ def add_hd_images(items: list[dict], prev: dict[str, dict]) -> None:
     print(f"Ảnh nét: đã xử lý {len(todo)} tin mới")
 
 
+PROJECT_CATS = {c.strip() for c in os.getenv("PROJECT_CATS", "Dự án crypto").split(",")}
+
+
+def topic(it: dict) -> str:
+    return "crypto project" if it.get("category") in PROJECT_CATS else "GameFi / Web3 gaming"
+
+
+TOPIC_RULES = (
+    "Each item has a Topic. For 'GameFi / Web3 gaming' items use GameFi/Web3 gaming hashtags and a follow call to action about "
+    "GameFi news. For 'crypto project' items use crypto hashtags (e.g. #Crypto #Web3 #DeFi #Airdrop, or the project's ticker) "
+    "and a follow call to action about crypto project news, and the 'why it matters' is for crypto users.\n"
+)
+
+
 def gemini_write(batch: list[dict]) -> dict[int, tuple[str, int]]:
     """Gọi Gemini 1 lần cho cả lô tin. Trả về {id: (bài viết, điểm hot 1-10)}."""
-    news = "\n\n".join(f"[{i}] Title: {it['title']}\nSummary: {it['summary']}\nSource: {it['source']}" for i, it in enumerate(batch))
+    news = "\n\n".join(f"[{i}] Topic: {topic(it)}\nTitle: {it['title']}\nSummary: {it['summary']}\nSource: {it['source']}" for i, it in enumerate(batch))
     prompt = (
-        f"You are an editor covering GameFi / Web3 gaming / crypto games. For EACH news item below, write one post.\n"
+        f"You are an editor covering GameFi / Web3 gaming and crypto projects. For EACH news item below, write one post.\n"
+        + TOPIC_RULES +
         f"Requirements: {POST_STYLE}\nUse only facts from the item; do not invent numbers.\n"
-        f"Also give each item a 'score' from 1 to 10: how interesting it is for a GameFi / Web3 gaming audience on X "
-        f"(10 = major news: big launches, large funding, token listings/airdrops, major partnerships, hacks, shutdowns of "
-        f"known games; 1 = off-topic, generic market/price news or promotional fluff).\n\n{news}"
+        f"Also give each item a 'score' from 1 to 10: how interesting it is on X for the audience of its Topic "
+        f"(10 = major news: big launches, mainnets, large funding, token listings/airdrops, major partnerships, hacks, shutdowns of "
+        f"known games or projects; 1 = off-topic, generic market/price news, paid promotion or presale/shill content).\n\n{news}"
     )
     body = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -464,14 +486,14 @@ THREAD_STYLE = (
     "A thread of exactly 3 English tweets for X about this GameFi / Web3 gaming news. "
     "Tweet 1: a strong hook stating the key news (may start with an emoji such as 🚨 or 🎮), end with 🧵. "
     "Tweet 2: the important details from the item (numbers, dates, names), and the 'why it matters' for players. "
-    "Tweet 3: one neutral open question to spark replies, then 'Source: <outlet>' and a short call to follow for more GameFi news. "
+    "Tweet 3: one neutral open question to spark replies, then 'Source: <outlet>' and a short call to follow for more news on that Topic. "
     "Each tweet at most 250 characters. Neutral tone, no hype, no financial advice, no links. Use only facts from the item."
 )
 THREAD_ID = __import__("hashlib").sha1(THREAD_STYLE.encode()).hexdigest()[:10]
 
 
 def gemini_threads(batch: list[dict]) -> dict[int, list[str]]:
-    news = "\n\n".join(f"[{i}] Title: {it['title']}\nSummary: {it['summary']}\nSource: {it['source']}" for i, it in enumerate(batch))
+    news = "\n\n".join(f"[{i}] Topic: {topic(it)}\nTitle: {it['title']}\nSummary: {it['summary']}\nSource: {it['source']}" for i, it in enumerate(batch))
     body = {
         "contents": [{"role": "user", "parts": [{"text": f"For EACH news item below write: {THREAD_STYLE}\n\n{news}"}]}],
         "generationConfig": {"temperature": 0.7, "responseMimeType": "application/json",
