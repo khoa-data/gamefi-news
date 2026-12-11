@@ -52,7 +52,9 @@ POST_STYLE = os.getenv("POST_STYLE", (
     "presented as fact). Keep game, token and project names as is. "
     "Add 1-3 relevant hashtags (e.g. #GameFi #Web3Gaming). Then credit the source as 'Source: <outlet>'. "
     "End with one short call to action asking readers to follow for more GameFi / Web3 gaming news "
-    "(vary the wording, e.g. 'Follow me for more GameFi updates 🎮'). No links. Max 275 characters in total. Use line breaks between the news, the source line and the call to action. "
+    "(vary the wording, e.g. 'Follow me for more GameFi updates 🎮'). No links. "
+    "HARD LIMIT: the whole post must be at most 250 characters including hashtags, source line and call to action, "
+    "so keep each sentence short (about 20 words max). Use line breaks between the news, the source line and the call to action. "
     "If the news is in Vietnamese, translate it to English."
 ))
 # Đổi POST_STYLE thì các bài cũ sẽ được viết lại theo kiểu mới.
@@ -327,6 +329,80 @@ def gemini_write(batch: list[dict]) -> dict[int, tuple[str, int]]:
     return {}
 
 
+X_LIMIT = 280
+SHORT_CTA = "Follow for more GameFi news 🎮"
+
+
+def gemini_shorten(posts: list[str]) -> list[str]:
+    """Nhờ Gemini rút gọn các bài quá 280 ký tự (1 lần gọi cho tất cả)."""
+    if not posts or not GEMINI_API_KEY or not AI_STATUS.get("model"):
+        return posts
+    listing = "\n\n".join(f"[{i}]\n{p}" for i, p in enumerate(posts))
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": (
+            "Shorten each X post below to at most 240 characters in total. Keep the same structure and line breaks: "
+            "key news sentence, short 'why it matters' sentence, hashtags, 'Source: ...' line and the follow call to action. "
+            "Do not add new facts.\n\n" + listing)}]}],
+        "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json",
+                             "responseSchema": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+                                 "id": {"type": "INTEGER"}, "post": {"type": "STRING"}}, "required": ["id", "post"]}}},
+    }
+    try:
+        r = requests.post(f"{GEMINI_API}/models/{AI_STATUS['model']}:generateContent",
+                          headers={"x-goog-api-key": GEMINI_API_KEY, "Content-Type": "application/json"}, json=body, timeout=120)
+        r.raise_for_status()
+        out = list(posts)
+        for x in json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"]):
+            i, p = int(x["id"]), str(x.get("post", "")).strip()
+            if 0 <= i < len(out) and p and x_length(p) < x_length(out[i]):
+                out[i] = p
+        return out
+    except Exception as exc:  # noqa: BLE001
+        print(f"[WARN] rút gọn bài lỗi: {exc}"[:200], file=sys.stderr)
+        return posts
+
+
+def trim_post(post: str) -> str:
+    """Cắt bớt theo thứ tự: hashtag, câu kêu gọi follow (thay bản ngắn), câu 'why it matters'."""
+    if x_length(post) <= X_LIMIT:
+        return post
+    lines = [l for l in post.splitlines()]
+    # 1) bỏ hashtag
+    lines = [n for l in lines for n in [re.sub(r"\s*#\w+", "", l).rstrip()] if n.strip() or not l.strip()]
+    post = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if x_length(post) <= X_LIMIT:
+        return post
+    # 2) câu follow ngắn
+    lines = post.splitlines()
+    if lines and re.search(r"follow|stay tuned", lines[-1], re.I):
+        lines[-1] = SHORT_CTA
+    post = "\n".join(lines).strip()
+    if x_length(post) <= X_LIMIT:
+        return post
+    # 3) bỏ câu thứ hai (why it matters) của đoạn đầu
+    first = re.split(r"(?<=[.!?])\s+", lines[0])
+    if len(first) > 1:
+        lines[0] = first[0]
+        post = "\n".join(lines).strip()
+    if x_length(post) <= X_LIMIT:
+        return post
+    # 4) cắt cứng đoạn tin, giữ dòng Source + follow
+    tail = "\n" + "\n".join(lines[1:]) if len(lines) > 1 else ""
+    head = lines[0]
+    while head and x_length(head.rstrip() + "…" + tail) > X_LIMIT:
+        head = head[:-1]
+    return (head.rstrip() + "…" + tail).strip()
+
+
+def fit_lengths(items: list[dict]) -> None:
+    long_items = [it for it in items if it.get("post") and x_length(it["post"]) > X_LIMIT]
+    if not long_items:
+        return
+    print(f"{len(long_items)} bài quá {X_LIMIT} ký tự, nhờ AI rút gọn")
+    for it, p in zip(long_items, gemini_shorten([it["post"] for it in long_items])):
+        it["post"] = trim_post(p)
+
+
 def add_posts(items: list[dict], prev: dict[str, dict]) -> None:
     for it in items:
         old = prev.get(it["link"], {})
@@ -364,6 +440,7 @@ def main() -> int:
     prev = load_previous()
     add_hd_images(items, prev)
     add_posts(items, prev)
+    fit_lengths(items)
     for it in items:
         it["post_len"] = x_length(it["post"]) if it["post"] else 0
     data = {
