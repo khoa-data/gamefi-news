@@ -123,13 +123,15 @@
     ]);
     if (it.summary) body.append(el("p", { className: "sum", textContent: it.summary }));
     if (it.post) {
-      const key = "edit:" + it.link;
+      // Bản sửa tay gắn với đúng bản AI: AI viết lại bài thì bản sửa cũ tự bỏ.
+      let h = 0; for (const ch of it.post) h = (h * 31 + ch.codePointAt(0)) | 0;
+      const key = "edit:" + it.link + ":" + h;
       const ta = el("textarea", { value: store.get(key) ?? it.post });
       const cnt = el("span", { className: "count" });
       const upd = () => { const n = xlen(ta.value); cnt.textContent = n + "/280 ký tự X"; cnt.className = "count " + (n > 280 ? "bad" : "ok"); };
       ta.oninput = () => { store.set(key, ta.value); upd(); }; upd();
       const reset = el("button", { type: "button", textContent: "Về bản AI", onclick: () => { ta.value = it.post; store.set(key, it.post); upd(); } });
-      const setPosted = (v) => { if (v) store.set(pkey, String(Date.now())); else localStorage.removeItem(pkey); c.classList.toggle("posted", v); mark.textContent = v ? "✓ Đã đăng (bỏ)" : "Đánh dấu đã đăng"; };
+      const setPosted = (v) => { if (v) store.set(pkey, String(Date.now())); else { try { localStorage.removeItem(pkey); } catch (_) {} } c.classList.toggle("posted", v); mark.textContent = v ? "✓ Đã đăng (bỏ)" : "Đánh dấu đã đăng"; };
       const mark = el("button", { type: "button", onclick: () => setPosted(!store.get(pkey)) });
       const tw = el("button", { type: "button", className: "primary", textContent: "Đăng lên X", title: "Mở X với bài soạn sẵn, bạn tự đính ảnh và bấm Post",
         onclick: () => { window.open("https://x.com/intent/tweet?text=" + encodeURIComponent(ta.value), "_blank", "noopener"); setPosted(true); } });
