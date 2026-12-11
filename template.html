@@ -40,6 +40,8 @@
   .row button, .row a.btn { border:1px solid var(--line); background:var(--chip); color:var(--text); padding:6px 12px; border-radius:8px; font-size:14px; cursor:pointer; text-decoration:none; }
   .row button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
   .count { font-size:12px; margin-left:auto; }
+  .card.posted { opacity:.5; }
+  .card.posted:hover { opacity:.85; }
   .count.ok { color:var(--ok); } .count.bad { color:var(--bad); font-weight:600; }
   .nopost { font-size:13px; color:var(--muted); font-style:italic; }
   .empty { text-align:center; color:var(--muted); padding:40px 0; }
@@ -75,6 +77,7 @@
   let data = JSON.parse(document.getElementById("data").textContent);
   let cat = new URLSearchParams(location.search).get("c") || "Tất cả";
   let onlyPost = false;
+  let hidePosted = false;
   const $ = (id) => document.getElementById(id);
   const el = (tag, props = {}, kids = []) => { const n = Object.assign(document.createElement(tag), props); kids.forEach(k => n.append(k)); return n; };
   const store = { get: k => { try { return localStorage.getItem(k); } catch (_) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} } };
@@ -106,10 +109,13 @@
     });
     const cb = el("input", { type: "checkbox", checked: onlyPost, onchange: (e) => { onlyPost = e.target.checked; list(); } });
     nav.append(el("label", {}, [cb, "Chỉ tin đã có bài"]));
+    const cb2 = el("input", { type: "checkbox", checked: hidePosted, onchange: (e) => { hidePosted = e.target.checked; list(); } });
+    nav.append(el("label", {}, [cb2, "Ẩn tin đã đăng"]));
   }
 
   function card(it) {
-    const c = el("article", { className: "card" });
+    const pkey = "posted:" + it.link;
+    const c = el("article", { className: "card" + (store.get(pkey) ? " posted" : "") });
     if (it.image) { const img = el("img", { src: it.image, alt: "", loading: "lazy", referrerPolicy: "no-referrer" }); img.onerror = () => img.remove(); c.append(img); }
     const body = el("div", { className: "body" }, [
       el("div", { className: "meta" }, [el("span", { className: "tag", textContent: it.category }), el("span", { textContent: "· " + it.source }), el("span", { textContent: "· " + ago(it.ts) })]),
@@ -123,7 +129,12 @@
       const upd = () => { const n = xlen(ta.value); cnt.textContent = n + "/280 ký tự X"; cnt.className = "count " + (n > 280 ? "bad" : "ok"); };
       ta.oninput = () => { store.set(key, ta.value); upd(); }; upd();
       const reset = el("button", { type: "button", textContent: "Về bản AI", onclick: () => { ta.value = it.post; store.set(key, it.post); upd(); } });
-      const row = el("div", { className: "row" }, [el("button", { type: "button", className: "primary", textContent: "Sao chép bài", onclick: () => copy(ta.value) }), reset]);
+      const setPosted = (v) => { if (v) store.set(pkey, String(Date.now())); else localStorage.removeItem(pkey); c.classList.toggle("posted", v); mark.textContent = v ? "✓ Đã đăng (bỏ)" : "Đánh dấu đã đăng"; };
+      const mark = el("button", { type: "button", onclick: () => setPosted(!store.get(pkey)) });
+      const tw = el("button", { type: "button", className: "primary", textContent: "Đăng lên X", title: "Mở X với bài soạn sẵn, bạn tự đính ảnh và bấm Post",
+        onclick: () => { window.open("https://x.com/intent/tweet?text=" + encodeURIComponent(ta.value), "_blank", "noopener"); setPosted(true); } });
+      const row = el("div", { className: "row" }, [tw, el("button", { type: "button", textContent: "Sao chép bài", onclick: () => copy(ta.value) }), mark, reset]);
+      setPosted(!!store.get(pkey));
       if (it.image) row.append(el("a", { className: "btn", href: it.image, target: "_blank", rel: "noopener noreferrer", textContent: "Mở ảnh" }));
       row.append(cnt);
       body.append(ta, row);
@@ -137,7 +148,7 @@
 
   function list() {
     const q = norm($("q").value.trim());
-    const items = data.items.filter(it => (cat === "Tất cả" || it.category === cat) && (!onlyPost || it.post) && (!q || norm(it.title + " " + it.summary + " " + it.post).includes(q)));
+    const items = data.items.filter(it => (cat === "Tất cả" || it.category === cat) && (!onlyPost || it.post) && (!hidePosted || !store.get("posted:" + it.link)) && (!q || norm(it.title + " " + it.summary + " " + it.post).includes(q)));
     const frag = document.createDocumentFragment();
     items.forEach(it => frag.append(card(it)));
     $("list").replaceChildren(frag);
