@@ -14,7 +14,6 @@
     "immutable",
     "illuvium",
     "pixels",
-    "off the grid",
     "nft game",
     "web3 gaming",
     "blockchain game",
@@ -29,7 +28,9 @@
     "yuga",
     "ubisoft",
     "epic games",
-    "the sandbox"
+    "the sandbox",
+    "gunzilla",
+    "gunz"
   ],
   "categories": {
     "GameFi / Web3 game": {
@@ -44,7 +45,7 @@
       "filter": true,
       "feeds": [
         "https://news.google.com/rss/search?q=GameFi+OR+%22web3+gaming%22+OR+%22web3+game%22+OR+%22blockchain+game%22+OR+%22crypto+game%22+when:3d&hl=en-US&gl=US&ceid=US:en",
-        "https://news.google.com/rss/search?q=%22Axie+Infinity%22+OR+%22Ronin+Network%22+OR+%22Immutable+zkEVM%22+OR+%22Pixels+game%22+OR+%22Off+The+Grid%22+OR+%22MapleStory+Universe%22+OR+%22gaming+token%22+when:3d&hl=en-US&gl=US&ceid=US:en"
+        "https://news.google.com/rss/search?q=%22Axie+Infinity%22+OR+%22Ronin+Network%22+OR+%22Immutable+zkEVM%22+OR+%22Pixels+game%22+OR+%22Gunzilla%22+OR+%22MapleStory+Universe%22+OR+%22gaming+token%22+when:3d&hl=en-US&gl=US&ceid=US:en"
       ]
     },
     "Báo game lớn (có yếu tố web3)": {
